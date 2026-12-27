@@ -1,0 +1,17 @@
+body {
+  margin: 0;
+  background: radial-gradient(ellipse at 75% 15%, #173c46, #09151f 75%);
+  color: #fff7e2;
+  font: 1.1rem/1.5 system-ui, sans-serif;
+}
+main {
+  display: grid;
+  align-content: center;
+  min-height: 100svh;
+  margin: 0 10vw;
+}
+svg { width: 5rem; fill: #ffce75; margin-bottom: 2rem; }
+path { stroke: #63dec7; stroke-width: 4; fill: none; }
+p { color: #63dec7; text-transform: uppercase; letter-spacing: .18em; font-size: .8rem; }
+h1 { margin: 0 0 1rem; font-size: min(13vw, 7rem); letter-spacing: -.055em; line-height: 1.1; }
+span { color: #b7cfd5; max-width: 32ch; }
