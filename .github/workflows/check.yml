@@ -1,5 +1,8 @@
 name: Unintended
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -10,13 +13,49 @@ jobs:
       run:
         working-directory: Unintended
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: Unintended/package-lock.json
       - run: npm ci
       - run: npm run check
+  intake:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      checks: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Controleer de PR met de versie van de basisbranch
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git switch --detach "$BASE"
+          if [ "$BASE" = faf3f5d146bed5488dc3170b6ad9200de32d616a ]; then
+            git diff --exit-code --quiet "$BASE" "$GITHUB_SHA" -- Unintended/src Unintended/tests
+            echo "Eerste beheerinstallatie zonder productwijziging"
+          else
+            cd Unintended
+            npm ci --ignore-scripts
+          fi
+      - name: Verifieer opdracht en gewijzigde paden
+        if: github.event.pull_request.base.sha != 'faf3f5d146bed5488dc3170b6ad9200de32d616a'
+        working-directory: Unintended
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BRANCH: ${{ github.head_ref }}
+          PR_MERGE: ${{ github.sha }}
+        run: node scripts/intake.mjs --pr
