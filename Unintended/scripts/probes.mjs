@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from "node:child_process"
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
@@ -54,4 +55,54 @@ test('GO vervalt na wijziging of intrekking', () => {
   assert.throws(()=>verifyApproval({...issue,title:'anders'},[go]),/S2/)
   assert.throws(()=>verifyApproval(issue,[go,{...go,body:'STOP'}]),/S2/)
   assert.throws(()=>verifyApproval(issue,[{...go,user:{id:1}}]),/S2/)
+})
+
+test('intake en PR met een echte Git-diff en gesimuleerde GitHub-antwoorden', t => {
+  const root = fixture(t, {'Unintended/src/interface/App.tsx':'export {}'})
+  const cwd = join(root, 'Unintended')
+  const git = (...args) => execFileSync('git', args, {cwd, encoding:'utf8'}).trim()
+  git('init','-q','-b','main',root)
+  git('config','user.name','Test')
+  git('config','user.email','test@example.invalid')
+  git('add','.')
+  git('commit','-qm','basis')
+  const sha = git('rev-parse','HEAD')
+  const card = {...issue, body:JSON.stringify({...task,base:sha})}
+  const answers = {
+    'commits/main':{sha},
+    'issues/42':card,
+    'issues/42/dependencies/blocked_by':[[]],
+    'issues/42/comments':[[{user:{id:138479018},body:'GO '+fingerprint(card),created_at:'t',updated_at:'t'}]],
+    ['commits/'+sha+'/check-runs?check_name=check&per_page=100']:{
+      total_count:1,check_runs:[{app:{id:15368},head_sha:sha,conclusion:'success'}]},
+  }
+  const bin = join(root,'.git')
+  writeFileSync(join(bin,'gh'), `#!/usr/bin/env node
+const key = process.argv.at(-1).split('/').slice(3).join('/')
+const response = JSON.parse(process.env.ANSWERS)[key]
+if (!response) process.exit(1)
+console.log(JSON.stringify(response))
+`, {mode:0o700})
+  function probe(arg, merge = '') {
+    return spawnSync(process.execPath,[join(import.meta.dirname,'intake.mjs'),arg],{
+      cwd,encoding:'utf8',env:{PATH:bin+':'+process.env.PATH,ANSWERS:JSON.stringify(answers),
+        PR_BRANCH:'agent/42',PR_MERGE:merge}})
+  }
+  const start = probe('42')
+  assert.equal(start.status,0,start.stderr)
+  const comments = answers['issues/42/comments']
+  answers['issues/42/comments'] = [[]]
+  assert.match(probe('42').stderr,/S2:/)
+  answers['issues/42/comments'] = comments
+  function revision(path) {
+    writeFileSync(join(cwd,path),'export const value = 1')
+    git('add','-A',':/')
+    const tree = git('write-tree')
+    const head = git('commit-tree',tree,'-p',sha,'-m','proef')
+    git('restore','--staged','--worktree',':/')
+    return head
+  }
+  const valid = probe('--pr',revision('src/interface/App.tsx'))
+  assert.equal(valid.status,0,valid.stderr)
+  assert.match(probe('--pr',revision('../beheer.mjs')).stderr,/S3: diff buiten opdracht/)
 })

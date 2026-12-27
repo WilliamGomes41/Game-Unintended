@@ -35,6 +35,4 @@ GitHub Actions voert bij een push naar main of een pull request een schone insta
 
 ## Ontwikkelproces
 
-Het [projectvoorstel voor GitHub en de start van coding agents](docs/github-project.md) beschrijft de beoogde controles en de praktijkproeven voor ingebruikname.
-
 Zie de [pilotprocedure](docs/agent-pilot.md) voor de opdrachtcontrole, architectuurregels en resterende beheerstappen. `npm run check` voert ook de tegenproeven en de importcontrole uit. GitHub Actions draait op een pull request en op een push naar main.
