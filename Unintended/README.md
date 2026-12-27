@@ -14,3 +14,21 @@ Unintended/
 ├── AGENTS.md
 └── README.md
 ```
+
+## Lokaal ontwikkelen
+
+Gebruik Node.js 24 en npm. Voer deze commando's in de map Unintended/ uit. Met nvm kun je hier eerst `nvm use` uitvoeren.
+
+| Commando | Functie |
+| --- | --- |
+| `npm ci` | Installeert de versies uit het lockbestand |
+| `npm run dev` | Start Vite op het lokale adres in de terminal |
+| `npm test` | Draait de Vitest-tests eenmaal |
+| `npm run typecheck` | Controleert TypeScript |
+| `npm run build` | Controleert de types en maakt dist/ |
+| `npm run preview` | Toont de laatst gemaakte productiebuild lokaal |
+| `npm run check` | Draait de tests, typecontrole en productiebuild |
+
+Stop de lokale server met Ctrl+C. Er zijn geen sleutels of externe diensten nodig. De mappen voor het spel zijn gereserveerd voor latere ontwikkeling. Het huidige startscherm bevat geen spelregels.
+
+GitHub Actions voert bij een push of pull request een schone installatie en `npm run check` uit. Zie [de workflow](../.github/workflows/check.yml) en [werkafspraken](AGENTS.md).
