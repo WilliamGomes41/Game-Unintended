@@ -6,7 +6,9 @@
 
 ## Het spelidee
 
-In het beoogde scenario **Middenwaard** delen organisaties schaarse zorgcapaciteit. Elke organisatie heeft eigen belangen. Spelers onderzoeken hoe hun keuzes elkaar beïnvloeden en welke afspraken helpen om de beschikbare capaciteit samen te beheren. De ontwerpprincipes van Elinor Ostrom vormen het vertrekpunt voor die afspraken.
+In het beoogde scenario **Middenwaard** delen organisaties schaarse zorgcapaciteit. Elke organisatie heeft eigen belangen. Spelers onderzoeken hoe hun keuzes elkaar beïnvloeden en welke afspraken helpen om de beschikbare capaciteit samen te beheren. De principes van Elinor Ostrom helpen bepalen wie waarover mag beslissen. Systeemdenken, economie en speltheorie helpen verklaren hoe keuzes doorwerken en hoe anderen erop reageren.
+
+De [spelarchitectuur](Unintended/docs/architecture/01-game-vision.md) verbindt de 35 denkmodellen met de missie en het leerdoel. Kan de speler in een nieuwe situatie zelfstandig herkennen waar het probleem zit en een andere aanpak kiezen?
 
 ## Wat kun je nu bekijken?
 
