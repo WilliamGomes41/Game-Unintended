@@ -1,10 +1,12 @@
 # Beheer van de pilot
 
-[Voortgang en open beslissingen](https://github.com/WilliamGomes41/Game-Unintended/issues/2) · [Praktijkproeven en rolverdeling](github-project.md)
+[Voortgang en open beslissingen](https://github.com/WilliamGomes41/Game-Unintended/issues/2)
 
-Deze pilot toetst GitHub Issues en product-PR's. De eigenaar moet de trackerkeuze nog bevestigen. De externe startservice is niet aangesloten. Geef geen autonome schrijfopdracht vrij. Gebruik tijdens de inrichting een aparte beheerbranch. De eerste installatie op basis faf3f5d controleert dat src en tests ongewijzigd blijven. Daarna gebruikt de PR-intake de code van main.
+Deze pilot toetst GitHub Issues en product-PR's. De eigenaar moet de trackerkeuze nog bevestigen. De externe startservice is niet aangesloten. Geef geen autonome schrijfopdracht vrij. Gebruik tijdens de inrichting een aparte beheerbranch. De PR-intake gebruikt de code van main.
 
 ## Opdracht voorbereiden
+
+De workflow **Opdrachtcontrole** draait op main bij het label ready-for-agent, bij relevante issuewijzigingen en bij reacties van de eigenaar. Je kunt hem ook vanuit Actions starten met het issuenummer. Open de run voor de vingerafdruk en de uitslag. Een ontbrekende GO geeft bewust een rode controle. Deze workflow heeft uitsluitend leesrechten en start geen agent. Herhaal de controle na wijzigingen aan gekoppelde blokkades.
 
 1. Werk met Node 24, Git en een geauthenticeerde GitHub CLI met leesrechten voor inhoud, checks en issues. Gebruik een schone, actuele checkout van main. Draai in Unintended eerst `npm ci` en `npm run check`.
 2. Maak na installatie een GitHub-issue met het sjabloon Agentopdracht. Bewaar uitsluitend geldige JSON in de beschrijving. Benoem precies één verantwoordelijke en registreer blokkades ook via de GitHub-relatie. Voeg het label ready-for-agent toe voor de intake. Gebruik geen interne gegevens.

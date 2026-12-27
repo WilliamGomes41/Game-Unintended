@@ -44,15 +44,9 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           git switch --detach "$BASE"
-          if [ "$BASE" = faf3f5d146bed5488dc3170b6ad9200de32d616a ]; then
-            git diff --exit-code --quiet "$BASE" "$GITHUB_SHA" -- Unintended/src Unintended/tests
-            echo "Eerste beheerinstallatie zonder productwijziging"
-          else
-            cd Unintended
-            npm ci --ignore-scripts
-          fi
+          cd Unintended
+          npm ci --ignore-scripts
       - name: Verifieer opdracht en gewijzigde paden
-        if: github.event.pull_request.base.sha != 'faf3f5d146bed5488dc3170b6ad9200de32d616a'
         working-directory: Unintended
         env:
           GH_TOKEN: ${{ github.token }}
