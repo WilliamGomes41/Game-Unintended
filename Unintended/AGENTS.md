@@ -7,6 +7,10 @@
 - Houd de repository openbaar geschikt. Commit geen persoonsgegevens, interne documenten, testgegevens van echte spelers, tokens of lokale configuratie.
 - Gebruik een aparte branch en beschrijf in de pull request wat is getest en wat nog openstaat.
 
+## Spelontwerp
+
+Lees bij spelwijzigingen de [ontwerpprincipes](docs/architecture/09-design-principles.md) en de relevante hoofdstukken uit de [leesroute](docs/architecture/01-game-vision.md). Ostrom bepaalt het bestuurlijke kader. Raadpleeg ook de [theoriearchitectuur](docs/architecture/05-theory-framework.md) voor verklaringen van gedrag en systeemeffecten. Behandel voorbeelden en uitgestelde modellen niet als bouwopdracht.
+
 ## Code
 
 - Schrijf strikte TypeScript met kleine functies, expliciete domeintypen en beschrijvende namen. Gebruik Nederlandse teksten voor spelers.

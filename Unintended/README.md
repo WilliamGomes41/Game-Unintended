@@ -2,6 +2,10 @@
 
 **Unintended** is de werknaam van het [simulatiespel over zorg in Middenwaard](../README.md). De applicatie toont voorlopig alleen het startscherm. De beschrijvingen hieronder geven aan waarvoor de lege spelmappen bedoeld zijn.
 
+## Spelarchitectuur
+
+Begin bij de [spelvisie en leesroute](docs/architecture/01-game-vision.md). De [theoriearchitectuur](docs/architecture/05-theory-framework.md) beschrijft de rol van de denkmodellen. De [ontwerpprincipes](docs/architecture/09-design-principles.md) helpen om een concrete opdracht te beoordelen.
+
 ## Mappenstructuur
 
 ```text
