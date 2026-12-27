@@ -1,4 +1,6 @@
-# Unintended
+# Unintended · Ontwikkelhandleiding
+
+**Unintended** is de werknaam van het [simulatiespel over zorg in Middenwaard](../README.md). De applicatie toont voorlopig alleen het startscherm. De beschrijvingen hieronder geven aan waarvoor de lege spelmappen bedoeld zijn.
 
 ## Mappenstructuur
 
