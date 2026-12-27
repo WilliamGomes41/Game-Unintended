@@ -31,8 +31,10 @@ Gebruik Node.js 24 en npm. Voer deze commando's in de map Unintended/ uit. Met n
 
 Stop de lokale server met Ctrl+C. Er zijn geen sleutels of externe diensten nodig. De mappen voor het spel zijn gereserveerd voor latere ontwikkeling. Het huidige startscherm bevat geen spelregels.
 
-GitHub Actions voert bij een push of pull request een schone installatie en `npm run check` uit. Zie [de workflow](../.github/workflows/check.yml) en [werkafspraken](AGENTS.md).
+GitHub Actions voert bij een push naar main of een pull request een schone installatie en `npm run check` uit. Zie [de workflow](../.github/workflows/check.yml) en [werkafspraken](AGENTS.md).
 
 ## Ontwikkelproces
 
 Het [projectvoorstel voor GitHub en de start van coding agents](docs/github-project.md) beschrijft de beoogde controles en de praktijkproeven voor ingebruikname.
+
+Zie de [pilotprocedure](docs/agent-pilot.md) voor de opdrachtcontrole, architectuurregels en resterende beheerstappen. `npm run check` voert ook de tegenproeven en de importcontrole uit. GitHub Actions draait op een pull request en op een push naar main.
