@@ -1356,18 +1356,94 @@ test('AC1 exacte nulgrens', () => {
   expect(tegenB.tegenvoorstel?.score).toBe(0)
 })
 
+test('AC1 kleine niet-neutrale scores en rangschikking', () => {
+  const gelijkeGewichten = gewichtenVanLijst([2000, 2000, 2000, 2000, 2000])
+  const scoreKlein = berekenGewogenScore(scoresVanLijst([1e-20, 1e-20, 1e-20, 1e-20, 1e-20]), gelijkeGewichten)
+  const scoreGroter = berekenGewogenScore(scoresVanLijst([2e-20, 2e-20, 2e-20, 2e-20, 2e-20]), gelijkeGewichten)
+  const scoreTiendo = berekenGewogenScore(scoresVanLijst([1e-10, 1e-10, 1e-10, 1e-10, 1e-10]), gelijkeGewichten)
+  expect(scoreKlein.totaal).toBeGreaterThan(0)
+  expect(scoreGroter.totaal).toBeGreaterThan(scoreKlein.totaal)
+  expect(scoreKlein.totaal).not.toBe(Number.MIN_VALUE)
+  expect(scoreGroter.totaal).not.toBe(Number.MIN_VALUE)
+  expect(scoreTiendo.totaal).toBeGreaterThan(9.999e-11)
+  expect(scoreTiendo.totaal).toBeLessThan(1.001e-10)
+  expect(scoreTiendo.totaal).not.toBe(9.999978622943217e-11)
+
+  const kleinBesluit = beslis(actorInvoerMetGewichten(
+    gelijkeGewichten,
+    scoresVanLijst([1e-20, 1e-20, 1e-20, 1e-20, 1e-20]),
+  ))
+  expect(kleinBesluit.score).toBe(scoreKlein.totaal)
+  expect(kleinBesluit.soort).toBe('instemming')
+
+  const rangschikking = actorInvoerMetGewichten(
+    gelijkeGewichten,
+    scoresVanLijst([-1, -1, -1, -1, -1]),
+    {
+      varianten: [
+        variant({
+          variantId: 31,
+          afstand: 1,
+          paktBezwaarAanVoor: ['TEST-uitvoerder-a'],
+          voorstel: voorstel({
+            versieId: 'TEST-versie-klein-31',
+            beoordelingen: [
+              beoordeling('TEST-uitvoerder-a', scoresVanLijst([1e-20, 1e-20, 1e-20, 1e-20, 1e-20])),
+              beoordeling('TEST-beheerder-b'),
+            ],
+          }),
+        }),
+        variant({
+          variantId: 32,
+          afstand: 5,
+          paktBezwaarAanVoor: ['TEST-uitvoerder-a'],
+          voorstel: voorstel({
+            versieId: 'TEST-versie-klein-32',
+            beoordelingen: [
+              beoordeling('TEST-uitvoerder-a', scoresVanLijst([2e-20, 2e-20, 2e-20, 2e-20, 2e-20])),
+              beoordeling('TEST-beheerder-b'),
+            ],
+          }),
+        }),
+      ],
+    },
+  )
+  const gekozen = beslis(rangschikking)
+  expect(gekozen.soort).toBe('tegenvoorstel')
+  expect(gekozen.tegenvoorstel?.variantId).toBe(32)
+  expect(gekozen.tegenvoorstel?.score).toBe(scoreGroter.totaal)
+  expect(gekozen.tegenvoorstel?.rangschikkingsregel).toBe('hoogsteScore')
+})
+
 test('AC1 eigenschap exact neutrale gewogen som', () => {
   const staat = { waarde: 20270101 }
   let gecontroleerd = 0
-  for (let poging = 0; poging < 24; poging += 1) {
-    const paarGewicht = 500 + (volgendeToeval(staat) % 2000)
-    const rest = 10000 - (2 * paarGewicht)
-    const derde = volgendeToeval(staat) % (rest + 1)
-    const vierde = volgendeToeval(staat) % (rest - derde + 1)
-    const vijfde = rest - derde - vierde
-    const actorGewichten = gewichtenVanLijst([paarGewicht, paarGewicht, derde, vierde, vijfde])
-    const paarScore = ((volgendeToeval(staat) % 17) - 8) / 2
-    const factorscores = scoresVanLijst([paarScore, -paarScore, 0, 0, 0])
+  let pogingen = 0
+  while (gecontroleerd < 16 && pogingen < 20000) {
+    pogingen += 1
+    const laatsteGewicht = 50 + (volgendeToeval(staat) % 1951)
+    let rest = 10000 - laatsteGewicht
+    const ruweGewichten = [0, 0, 0, 0, laatsteGewicht]
+    for (let index = 0; index < 3; index += 1) {
+      ruweGewichten[index] = volgendeToeval(staat) % (rest + 1)
+      rest -= ruweGewichten[index]!
+    }
+    ruweGewichten[3] = rest
+    const ruweScores = [0, 0, 0, 0, 0]
+    for (let index = 0; index < 4; index += 1) {
+      ruweScores[index] = (volgendeToeval(staat) % 17) - 8
+    }
+    const deelsom = ruweScores[0]! * ruweGewichten[0]!
+      + ruweScores[1]! * ruweGewichten[1]!
+      + ruweScores[2]! * ruweGewichten[2]!
+      + ruweScores[3]! * ruweGewichten[3]!
+    if (deelsom % laatsteGewicht !== 0) continue
+    ruweScores[4] = -deelsom / laatsteGewicht
+    if (!Number.isInteger(ruweScores[4]) || ruweScores[4]! < -100 || ruweScores[4]! > 100) continue
+    const actieveFactoren = [0, 1, 2, 3, 4].filter(index => ruweScores[index] !== 0 && ruweGewichten[index] !== 0)
+    if (actieveFactoren.length < 3) continue
+    const actorGewichten = gewichtenVanLijst(ruweGewichten)
+    const factorscores = scoresVanLijst(ruweScores)
     expect(exacteGewogenSom(factorscores, actorGewichten).teller).toBe(0n)
     expect(berekenGewogenScore(factorscores, actorGewichten).totaal).toBe(0)
     const beslissing = beslis(actorInvoerMetGewichten(actorGewichten, factorscores))
@@ -1375,6 +1451,7 @@ test('AC1 eigenschap exact neutrale gewogen som', () => {
     expect(beslissing.soort).toBe('instemming')
     gecontroleerd += 1
   }
+  expect(gecontroleerd).toBe(16)
 
   const vasteGevallen = [
     {
@@ -1398,7 +1475,7 @@ test('AC1 eigenschap exact neutrale gewogen som', () => {
     expect(beslissing.soort).toBe('instemming')
     gecontroleerd += 1
   }
-  expect(gecontroleerd).toBe(27)
+  expect(gecontroleerd).toBe(19)
 })
 
 test('AC2 varianten valideren', () => {

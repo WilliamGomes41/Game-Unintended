@@ -580,36 +580,16 @@ export function beoordelingVan(voorstel: VoorstelVersie, actorId: string): Beoor
   return beoordeling
 }
 
-type Breuk = {
-  teller: bigint
-  noemer: bigint
+type GeschaaldeDouble = {
+  mantisse: bigint
+  macht: number
 }
 
-function grootsteGemeneDeler(a: bigint, b: bigint): bigint {
-  let x = a < 0n ? -a : a
-  let y = b < 0n ? -b : b
-  while (y !== 0n) {
-    const rest = x % y
-    x = y
-    y = rest
-  }
-  return x === 0n ? 1n : x
-}
-
-function vereenvoudigBreuk(breuk: Breuk): Breuk {
-  const deler = grootsteGemeneDeler(breuk.teller, breuk.noemer)
-  const teken = breuk.noemer < 0n ? -1n : 1n
-  return {
-    teller: (breuk.teller / deler) * teken,
-    noemer: (breuk.noemer / deler) * teken,
-  }
-}
-
-function doubleNaarBreuk(waarde: number): Breuk {
+function doubleNaarGeschaald(waarde: number): GeschaaldeDouble {
   if (!Number.isFinite(waarde)) {
     throw new Validatiefout('ongeldig getal voor exacte score')
   }
-  if (waarde === 0) return { teller: 0n, noemer: 1n }
+  if (waarde === 0) return { mantisse: 0n, macht: 0 }
   const buffer = new ArrayBuffer(8)
   const zicht = new DataView(buffer)
   zicht.setFloat64(0, waarde)
@@ -617,69 +597,113 @@ function doubleNaarBreuk(waarde: number): Breuk {
   const teken = bits >> 63n === 1n ? -1n : 1n
   const exponentBits = Number((bits >> 52n) & 0x7ffn)
   const fractie = bits & 0xfffffffffffffn
-  let teller: bigint
-  let macht: number
   if (exponentBits === 0) {
-    teller = fractie
-    macht = -1022 - 52
-  } else {
-    teller = fractie | (1n << 52n)
-    macht = exponentBits - 1023 - 52
+    return { mantisse: teken * fractie, macht: -1022 - 52 }
   }
-  teller *= teken
-  if (macht >= 0) return vereenvoudigBreuk({ teller: teller << BigInt(macht), noemer: 1n })
-  return vereenvoudigBreuk({ teller, noemer: 1n << BigInt(-macht) })
+  return {
+    mantisse: teken * (fractie | (1n << 52n)),
+    macht: exponentBits - 1023 - 52,
+  }
 }
 
-function telBreukenOp(a: Breuk, b: Breuk): Breuk {
-  return vereenvoudigBreuk({
-    teller: a.teller * b.noemer + b.teller * a.noemer,
-    noemer: a.noemer * b.noemer,
-  })
+function schaalMetMachtVanTwee(waarde: number, macht: number): number {
+  let resultaat = waarde
+  let rest = macht
+  while (rest > 0) {
+    const stap = rest > 1023 ? 1023 : rest
+    resultaat *= 2 ** stap
+    rest -= stap
+  }
+  while (rest < 0) {
+    const stap = -rest > 1022 ? 1022 : -rest
+    resultaat /= 2 ** stap
+    rest += stap
+  }
+  return resultaat
 }
 
-function vermenigvuldigBreuken(a: Breuk, b: Breuk): Breuk {
-  return vereenvoudigBreuk({
-    teller: a.teller * b.teller,
-    noemer: a.noemer * b.noemer,
-  })
+function bigintNaarGetal(waarde: bigint): number {
+  if (waarde === 0n) return 0
+  const negatief = waarde < 0n
+  let rest = negatief ? -waarde : waarde
+  let macht = 0
+  const bits = rest.toString(2).length
+  if (bits > 53) {
+    const verschuif = bits - 53
+    const masker = (1n << BigInt(verschuif)) - 1n
+    const afgekapt = rest & masker
+    rest >>= BigInt(verschuif)
+    const helft = 1n << BigInt(verschuif - 1)
+    if (afgekapt > helft || (afgekapt === helft && (rest & 1n) === 1n)) {
+      rest += 1n
+    }
+    macht = verschuif
+    if (rest === (1n << 53n)) {
+      rest >>= 1n
+      macht += 1
+    }
+  }
+  const geschaald = schaalMetMachtVanTwee(Number(rest), macht)
+  return negatief ? -geschaald : geschaald
 }
 
-function breukNaarGetal(breuk: Breuk): number {
-  const vereenvoudigd = vereenvoudigBreuk(breuk)
-  if (vereenvoudigd.teller === 0n) return 0
-  const negatief = vereenvoudigd.teller < 0n
-  let teller = negatief ? -vereenvoudigd.teller : vereenvoudigd.teller
-  let noemer = vereenvoudigd.noemer
+function rationaalNaarGetal(tellerBron: bigint, noemerBron: bigint): number {
+  if (tellerBron === 0n) return 0
+  const negatief = (tellerBron < 0n) !== (noemerBron < 0n)
+  let teller = tellerBron < 0n ? -tellerBron : tellerBron
+  const noemer = noemerBron < 0n ? -noemerBron : noemerBron
   const tellerBits = teller.toString(2).length
   const noemerBits = noemer.toString(2).length
-  const maxBits = tellerBits > noemerBits ? tellerBits : noemerBits
-  if (maxBits > 53) {
-    const verschuif = BigInt(maxBits - 53)
-    teller >>= verschuif
-    noemer >>= verschuif
-    if (noemer === 0n) return negatief ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY
-    if (teller === 0n) return negatief ? -Number.MIN_VALUE : Number.MIN_VALUE
+  let macht = 0
+  const gewensteBits = 64
+  const huidigeBits = tellerBits - noemerBits
+  if (huidigeBits < gewensteBits) {
+    const extra = gewensteBits - huidigeBits
+    teller <<= BigInt(extra)
+    macht -= extra
   }
-  const waarde = Number(teller) / Number(noemer)
-  if (waarde === 0) return negatief ? -Number.MIN_VALUE : Number.MIN_VALUE
-  return negatief ? -waarde : waarde
+  let quotient = teller / noemer
+  const rest = teller % noemer
+  if (rest * 2n > noemer || (rest * 2n === noemer && (quotient & 1n) === 1n)) {
+    quotient += 1n
+  }
+  const geschaald = schaalMetMachtVanTwee(bigintNaarGetal(quotient), macht)
+  if (geschaald === 0) return negatief ? -Number.MIN_VALUE : Number.MIN_VALUE
+  return negatief ? -geschaald : geschaald
 }
 
 function exacteGewogenProductSom(
   factorscores: Record<Factor, number>,
   gewichten: Record<Factor, number>,
-): Breuk {
-  return FACTOREN.reduce(
-    (som, factor) => telBreukenOp(
-      som,
-      vermenigvuldigBreuken(
-        doubleNaarBreuk(factorscores[factor]),
-        { teller: BigInt(gewichten[factor]), noemer: 1n },
-      ),
-    ),
-    { teller: 0n, noemer: 1n },
-  )
+): GeschaaldeDouble {
+  const delen = FACTOREN.map(factor => ({
+    geschaald: doubleNaarGeschaald(factorscores[factor]),
+    gewicht: gewichten[factor],
+  }))
+  const machten = delen
+    .filter(deel => deel.geschaald.mantisse !== 0n && deel.gewicht !== 0)
+    .map(deel => deel.geschaald.macht)
+  if (machten.length === 0) return { mantisse: 0n, macht: 0 }
+  const macht = Math.min(...machten)
+  const mantisse = delen.reduce((som, deel) => {
+    if (deel.geschaald.mantisse === 0n || deel.gewicht === 0) return som
+    const verschuif = deel.geschaald.macht - macht
+    return som + (deel.geschaald.mantisse << BigInt(verschuif)) * BigInt(deel.gewicht)
+  }, 0n)
+  return { mantisse, macht }
+}
+
+function exacteScoreNaarGetal(som: GeschaaldeDouble): number {
+  if (som.mantisse === 0n) return 0
+  if (som.macht >= 0) {
+    return rationaalNaarGetal(som.mantisse << BigInt(som.macht), 10000n)
+  }
+  return rationaalNaarGetal(som.mantisse, 10000n << BigInt(-som.macht))
+}
+
+function heeftJuisteTeken(drijvend: number, exacteSom: bigint): boolean {
+  if (drijvend === 0) return false
+  return exacteSom > 0n ? drijvend > 0 : drijvend < 0
 }
 
 export function berekenGewogenScore(
@@ -697,11 +721,15 @@ export function berekenGewogenScore(
     }
   })
   const productSom = exacteGewogenProductSom(factorscores, gewichten)
+  if (productSom.mantisse === 0n) {
+    return { bijdragen, totaal: 0 }
+  }
+  const drijvend = bijdragen.reduce((som, item) => som + item.bijdrage, 0)
   return {
     bijdragen,
-    totaal: productSom.teller === 0n
-      ? 0
-      : breukNaarGetal(vermenigvuldigBreuken(productSom, { teller: 1n, noemer: 10000n })),
+    totaal: heeftJuisteTeken(drijvend, productSom.mantisse)
+      ? drijvend
+      : exacteScoreNaarGetal(productSom),
   }
 }
 
