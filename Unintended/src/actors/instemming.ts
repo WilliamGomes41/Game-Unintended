@@ -7,12 +7,12 @@ import {
   heeftGeldigeDelegatie,
   kopieerFactorRecord,
   rolVanActor,
+  sorteerBeslissingen,
   sorteerBlokkades,
   sorteerBronnen,
   sorteerTeksten,
   uniekeTeksten,
   valideerInstemmingInvoer,
-  vergelijkTekst,
   type ActorBeslissing,
   type BeoordelingActor,
   type Blokkade,
@@ -43,7 +43,11 @@ function rolVoorBeslissing(
   namensActorId: string,
 ): ActorBeslissing['rol'] {
   if (actorId !== namensActorId) return 'vertegenwoordiger'
-  return rolVanActor(voorstel, namensActorId) ?? 'betrokkene'
+  const rol = rolVanActor(voorstel, namensActorId)
+  if (!rol) {
+    throw new Validatiefout('actor ' + namensActorId + ' is geen betrokken beslisser of betrokkene')
+  }
+  return rol
 }
 
 function basisBeslissing(
@@ -53,7 +57,6 @@ function basisBeslissing(
   beoordeling: BeoordelingActor,
 ): Omit<ActorBeslissing, 'soort' | 'gewogen' | 'bijdragen' | 'score' | 'reden' | 'tegenvoorstel' | 'bezwaar'> {
   const rol = rolVoorBeslissing(invoer.voorstel, actorId, namensActorId)
-  const vetorecht = rol === 'uitvoerder' || rol === 'middelenbeheerder' || rol === 'vertegenwoordiger'
   return {
     spelregelVersie: invoer.spelregelVersie,
     actorId,
@@ -67,7 +70,6 @@ function basisBeslissing(
     strijdigeBevoegdheden: sorteerBronnen(invoer.voorstel.strijdigeBevoegdheden),
     mandaatAanpasbaarDoor: null,
     afgesprokenTafel: null,
-    vetorecht,
   }
 }
 
@@ -280,9 +282,5 @@ export function bepaalAlleActorBeslissingen(ruweInvoer: unknown): ActorBeslissin
     ...invoer.voorstel.middelenbeheerders,
     ...invoer.voorstel.betrokkenen,
   ])
-  return actorIds
-    .map(actorId => bepaalActorBeslissing(invoer, actorId))
-    .sort((a, b) =>
-      vergelijkTekst(a.namensActorId, b.namensActorId) || vergelijkTekst(a.actorId, b.actorId),
-    )
+  return sorteerBeslissingen(actorIds.map(actorId => bepaalActorBeslissing(invoer, actorId)))
 }

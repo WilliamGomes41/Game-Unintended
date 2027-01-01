@@ -8,6 +8,8 @@ import {
 import {
   FACTOREN,
   Validatiefout,
+  berekenGewogenScore,
+  sorteerBeslissingen,
   valideerInstemmingInvoer,
   type ActorBeslissing,
   type ActorInvoer,
@@ -160,7 +162,6 @@ function invoer(partial: Partial<InstemmingInvoer> = {}): InstemmingInvoer {
       geldtVanaf: 1,
       herzienDoor: ['TEST-herziener-a'],
     },
-    eerdereInstemmingen: [],
     ...partial,
   }
 }
@@ -543,7 +544,7 @@ test('AC6 iedere uitvoerder en beheerder beslist zelf', () => {
   const bezwaar = beslis(metBetrokkene, 'TEST-betrokkene-e')
   expect(bezwaar.soort).toBe('bezwaar')
   expect(bezwaar.bezwaar).toBe(true)
-  expect(bezwaar.vetorecht).toBe(false)
+  expect('vetorecht' in bezwaar).toBe(false)
   const samen = gezamenlijk(metBetrokkene)
   expect(samen.bezwaren.map(item => item.namensActorId)).toEqual(['TEST-betrokkene-e'])
   expect(samen.actief).toBe(true)
@@ -671,7 +672,6 @@ test('AC8 wijziging van uitvoerder', () => {
 
   const zelfdeActorenNieuweVersie = invoer({
     voorstel: voorstel({ versieId: 'TEST-versie-2' }),
-    eerdereInstemmingen: eersteSamen.afspraak?.ingestemdDoor ?? [],
   })
   const overgenomen = bepaalGezamenlijkeBeslissing(
     zelfdeActorenNieuweVersie,
@@ -690,7 +690,6 @@ test('AC8 wijziging van uitvoerder', () => {
         beoordeling('TEST-beheerder-b'),
       ],
     }),
-    eerdereInstemmingen: eersteSamen.afspraak?.ingestemdDoor ?? [],
   })
   expect(bepaalVereisteBeslissers(nieuweVersie)).toEqual(['TEST-beheerder-b', 'TEST-uitvoerder-d'])
   const zonderNieuwe = bepaalGezamenlijkeBeslissing(
@@ -870,8 +869,7 @@ test('AC12 ontbrekende verplichte invoer', () => {
   expect(() => valideerInstemmingInvoer(zonderVeld(basis, 'bestuur'))).toThrow(/bestuur/)
   expect(() => valideerInstemmingInvoer({ ...basis, bestuur: null })).toThrow(/bestuur/)
   expect(() => valideerInstemmingInvoer(zonderVeld(basis, 'bestaandeAfspraak'))).toThrow(/bestaandeAfspraak/)
-  expect(() => valideerInstemmingInvoer(zonderVeld(basis, 'eerdereInstemmingen'))).toThrow(/eerdereInstemmingen/)
-  expect(() => valideerInstemmingInvoer({ ...basis, eerdereInstemmingen: null })).toThrow(/eerdereInstemmingen/)
+  expect(() => valideerInstemmingInvoer({ ...basis, eerdereInstemmingen: [] })).toThrow(/eerdereInstemmingen/)
 
   const zonderFactor = kloon(geldig)
   delete (zonderFactor.voorstel.beoordelingen[0]!.factorscores as Partial<Record<Factor, number>>).vertrouwen
@@ -1176,4 +1174,527 @@ test('AC19 synthetische tests en controle door reviewer', () => {
   ].map(bestand => readFileSync(new URL(bestand, import.meta.url), 'utf8')).join('\n')
   expect(productie).not.toMatch(/CAR-104/)
   expect(gezamenlijk(invoer()).actief).toBe(true)
+})
+
+function scoresVanLijst(waarden: readonly number[]): Record<Factor, number> {
+  return scores(waarden[0]!, waarden[1]!, waarden[2]!, waarden[3]!, waarden[4]!)
+}
+
+function gewichtenVanLijst(waarden: readonly number[]): Record<Factor, number> {
+  return gewichten(waarden[0]!, waarden[1]!, waarden[2]!, waarden[3]!, waarden[4]!)
+}
+
+function actorInvoerMetGewichten(
+  actorGewichten: Record<Factor, number>,
+  factorscores: Record<Factor, number>,
+  partial: Partial<InstemmingInvoer> = {},
+): InstemmingInvoer {
+  return invoer({
+    actors: [
+      actor('TEST-uitvoerder-a', actorGewichten),
+      actor('TEST-beheerder-b'),
+      actor('TEST-vertegenwoordiger-c'),
+    ],
+    voorstel: voorstel({
+      beoordelingen: [
+        beoordeling('TEST-uitvoerder-a', factorscores),
+        beoordeling('TEST-beheerder-b'),
+      ],
+    }),
+    ...partial,
+  })
+}
+
+type Breuk = { teller: bigint; noemer: bigint }
+
+function grootsteGemeneDeler(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a
+  let y = b < 0n ? -b : b
+  while (y !== 0n) {
+    const rest = x % y
+    x = y
+    y = rest
+  }
+  return x === 0n ? 1n : x
+}
+
+function vereenvoudig(breuk: Breuk): Breuk {
+  const deler = grootsteGemeneDeler(breuk.teller, breuk.noemer)
+  const teken = breuk.noemer < 0n ? -1n : 1n
+  return { teller: (breuk.teller / deler) * teken, noemer: (breuk.noemer / deler) * teken }
+}
+
+function doubleNaarBreuk(waarde: number): Breuk {
+  if (waarde === 0) return { teller: 0n, noemer: 1n }
+  const buffer = new ArrayBuffer(8)
+  const zicht = new DataView(buffer)
+  zicht.setFloat64(0, waarde)
+  const bits = zicht.getBigUint64(0)
+  const teken = bits >> 63n === 1n ? -1n : 1n
+  const exponentBits = Number((bits >> 52n) & 0x7ffn)
+  const fractie = bits & 0xfffffffffffffn
+  let teller: bigint
+  let macht: number
+  if (exponentBits === 0) {
+    teller = fractie
+    macht = -1022 - 52
+  } else {
+    teller = fractie | (1n << 52n)
+    macht = exponentBits - 1023 - 52
+  }
+  teller *= teken
+  if (macht >= 0) return vereenvoudig({ teller: teller << BigInt(macht), noemer: 1n })
+  return vereenvoudig({ teller, noemer: 1n << BigInt(-macht) })
+}
+
+function telBreukenOp(a: Breuk, b: Breuk): Breuk {
+  return vereenvoudig({
+    teller: a.teller * b.noemer + b.teller * a.noemer,
+    noemer: a.noemer * b.noemer,
+  })
+}
+
+function vermenigvuldigBreuken(a: Breuk, b: Breuk): Breuk {
+  return vereenvoudig({ teller: a.teller * b.teller, noemer: a.noemer * b.noemer })
+}
+
+function exacteGewogenSom(
+  factorscores: Record<Factor, number>,
+  actorGewichten: Record<Factor, number>,
+): Breuk {
+  return FACTOREN.reduce(
+    (som, factor) => telBreukenOp(
+      som,
+      vermenigvuldigBreuken(
+        doubleNaarBreuk(factorscores[factor]),
+        { teller: BigInt(actorGewichten[factor]), noemer: 1n },
+      ),
+    ),
+    { teller: 0n, noemer: 1n },
+  )
+}
+
+function volgendeToeval(staat: { waarde: number }): number {
+  staat.waarde = (Math.imul(staat.waarde, 1664525) + 1013904223) >>> 0
+  return staat.waarde
+}
+
+test('AC1 exacte nulgrens', () => {
+  const gewichtenA = gewichtenVanLijst([4000, 3000, 2000, 500, 500])
+  const scoresA = scoresVanLijst([-1, 1, 0, 2, 0])
+  const gewichtenB = gewichtenVanLijst([0, 0, 1000, 4500, 4500])
+  const scoresB = scoresVanLijst([-99.99, -95.48, 14.22, 17.83, -20.99])
+  expect(exacteGewogenSom(scoresA, gewichtenA).teller).toBe(0n)
+  expect(exacteGewogenSom(scoresB, gewichtenB).teller).toBe(0n)
+
+  const gevalA = actorInvoerMetGewichten(gewichtenA, scoresA)
+  const beslissingA = beslis(gevalA)
+  expect(beslissingA.score).toBe(0)
+  expect(beslissingA.soort).toBe('instemming')
+  expect(berekenGewogenScore(scoresA, gewichtenA).totaal).toBe(0)
+
+  const gevalB = actorInvoerMetGewichten(gewichtenB, scoresB)
+  const beslissingB = beslis(gevalB)
+  expect(beslissingB.score).toBe(0)
+  expect(beslissingB.soort).toBe('instemming')
+  expect(berekenGewogenScore(scoresB, gewichtenB).totaal).toBe(0)
+
+  const gevalC = actorInvoerMetGewichten(
+    gewichtenVanLijst([1, 0, 0, 0, 9999]),
+    scoresVanLijst([-1, 0, 0, 0, 0]),
+  )
+  const beslissingC = beslis(gevalC)
+  expect(beslissingC.score).toBeLessThan(0)
+  expect(beslissingC.soort).toBe('afwijzing')
+
+  const neutraalTegenvoorstel = actorInvoerMetGewichten(
+    gewichtenA,
+    scoresVanLijst([-3, -2, -4, -1, -5]),
+    {
+      varianten: [
+        variant({
+          variantId: 11,
+          paktBezwaarAanVoor: ['TEST-uitvoerder-a'],
+          voorstel: voorstel({
+            versieId: 'TEST-versie-neutraal-a',
+            beoordelingen: [
+              beoordeling('TEST-uitvoerder-a', scoresA),
+              beoordeling('TEST-beheerder-b'),
+            ],
+          }),
+        }),
+      ],
+    },
+  )
+  const tegenA = beslis(neutraalTegenvoorstel)
+  expect(tegenA.soort).toBe('tegenvoorstel')
+  expect(tegenA.tegenvoorstel?.variantId).toBe(11)
+  expect(tegenA.tegenvoorstel?.score).toBe(0)
+
+  const neutraalDecimaal = actorInvoerMetGewichten(
+    gewichtenB,
+    scoresVanLijst([-8, -7, -6, -5, -4]),
+    {
+      varianten: [
+        variant({
+          variantId: 12,
+          paktBezwaarAanVoor: ['TEST-uitvoerder-a'],
+          voorstel: voorstel({
+            versieId: 'TEST-versie-neutraal-b',
+            beoordelingen: [
+              beoordeling('TEST-uitvoerder-a', scoresB),
+              beoordeling('TEST-beheerder-b'),
+            ],
+          }),
+        }),
+      ],
+    },
+  )
+  const tegenB = beslis(neutraalDecimaal)
+  expect(tegenB.soort).toBe('tegenvoorstel')
+  expect(tegenB.tegenvoorstel?.variantId).toBe(12)
+  expect(tegenB.tegenvoorstel?.score).toBe(0)
+})
+
+test('AC1 kleine niet-neutrale scores en rangschikking', () => {
+  const gelijkeGewichten = gewichtenVanLijst([2000, 2000, 2000, 2000, 2000])
+  const scoreKlein = berekenGewogenScore(scoresVanLijst([1e-20, 1e-20, 1e-20, 1e-20, 1e-20]), gelijkeGewichten)
+  const scoreGroter = berekenGewogenScore(scoresVanLijst([2e-20, 2e-20, 2e-20, 2e-20, 2e-20]), gelijkeGewichten)
+  const scoreTiendo = berekenGewogenScore(scoresVanLijst([1e-10, 1e-10, 1e-10, 1e-10, 1e-10]), gelijkeGewichten)
+  expect(scoreKlein.totaal).toBeGreaterThan(0)
+  expect(scoreGroter.totaal).toBeGreaterThan(scoreKlein.totaal)
+  expect(scoreKlein.totaal).not.toBe(Number.MIN_VALUE)
+  expect(scoreGroter.totaal).not.toBe(Number.MIN_VALUE)
+  expect(scoreTiendo.totaal).toBeGreaterThan(9.999e-11)
+  expect(scoreTiendo.totaal).toBeLessThan(1.001e-10)
+  expect(scoreTiendo.totaal).not.toBe(9.999978622943217e-11)
+
+  const kleinBesluit = beslis(actorInvoerMetGewichten(
+    gelijkeGewichten,
+    scoresVanLijst([1e-20, 1e-20, 1e-20, 1e-20, 1e-20]),
+  ))
+  expect(kleinBesluit.score).toBe(scoreKlein.totaal)
+  expect(kleinBesluit.soort).toBe('instemming')
+
+  const rangschikking = actorInvoerMetGewichten(
+    gelijkeGewichten,
+    scoresVanLijst([-1, -1, -1, -1, -1]),
+    {
+      varianten: [
+        variant({
+          variantId: 31,
+          afstand: 1,
+          paktBezwaarAanVoor: ['TEST-uitvoerder-a'],
+          voorstel: voorstel({
+            versieId: 'TEST-versie-klein-31',
+            beoordelingen: [
+              beoordeling('TEST-uitvoerder-a', scoresVanLijst([1e-20, 1e-20, 1e-20, 1e-20, 1e-20])),
+              beoordeling('TEST-beheerder-b'),
+            ],
+          }),
+        }),
+        variant({
+          variantId: 32,
+          afstand: 5,
+          paktBezwaarAanVoor: ['TEST-uitvoerder-a'],
+          voorstel: voorstel({
+            versieId: 'TEST-versie-klein-32',
+            beoordelingen: [
+              beoordeling('TEST-uitvoerder-a', scoresVanLijst([2e-20, 2e-20, 2e-20, 2e-20, 2e-20])),
+              beoordeling('TEST-beheerder-b'),
+            ],
+          }),
+        }),
+      ],
+    },
+  )
+  const gekozen = beslis(rangschikking)
+  expect(gekozen.soort).toBe('tegenvoorstel')
+  expect(gekozen.tegenvoorstel?.variantId).toBe(32)
+  expect(gekozen.tegenvoorstel?.score).toBe(scoreGroter.totaal)
+  expect(gekozen.tegenvoorstel?.rangschikkingsregel).toBe('hoogsteScore')
+})
+
+test('AC1 eigenschap exact neutrale gewogen som', () => {
+  const staat = { waarde: 20270101 }
+  let gecontroleerd = 0
+  let pogingen = 0
+  while (gecontroleerd < 16 && pogingen < 20000) {
+    pogingen += 1
+    const laatsteGewicht = 50 + (volgendeToeval(staat) % 1951)
+    let rest = 10000 - laatsteGewicht
+    const ruweGewichten = [0, 0, 0, 0, laatsteGewicht]
+    for (let index = 0; index < 3; index += 1) {
+      ruweGewichten[index] = volgendeToeval(staat) % (rest + 1)
+      rest -= ruweGewichten[index]!
+    }
+    ruweGewichten[3] = rest
+    const ruweScores = [0, 0, 0, 0, 0]
+    for (let index = 0; index < 4; index += 1) {
+      ruweScores[index] = (volgendeToeval(staat) % 17) - 8
+    }
+    const deelsom = ruweScores[0]! * ruweGewichten[0]!
+      + ruweScores[1]! * ruweGewichten[1]!
+      + ruweScores[2]! * ruweGewichten[2]!
+      + ruweScores[3]! * ruweGewichten[3]!
+    if (deelsom % laatsteGewicht !== 0) continue
+    ruweScores[4] = -deelsom / laatsteGewicht
+    if (!Number.isInteger(ruweScores[4]) || ruweScores[4]! < -100 || ruweScores[4]! > 100) continue
+    const actieveFactoren = [0, 1, 2, 3, 4].filter(index => ruweScores[index] !== 0 && ruweGewichten[index] !== 0)
+    if (actieveFactoren.length < 3) continue
+    const actorGewichten = gewichtenVanLijst(ruweGewichten)
+    const factorscores = scoresVanLijst(ruweScores)
+    expect(exacteGewogenSom(factorscores, actorGewichten).teller).toBe(0n)
+    expect(berekenGewogenScore(factorscores, actorGewichten).totaal).toBe(0)
+    const beslissing = beslis(actorInvoerMetGewichten(actorGewichten, factorscores))
+    expect(beslissing.score).toBe(0)
+    expect(beslissing.soort).toBe('instemming')
+    gecontroleerd += 1
+  }
+  expect(gecontroleerd).toBe(16)
+
+  const vasteGevallen = [
+    {
+      gewichten: gewichtenVanLijst([4000, 3000, 2000, 500, 500]),
+      scores: scoresVanLijst([-1, 1, 0, 2, 0]),
+    },
+    {
+      gewichten: gewichtenVanLijst([0, 0, 1000, 4500, 4500]),
+      scores: scoresVanLijst([-99.99, -95.48, 14.22, 17.83, -20.99]),
+    },
+    {
+      gewichten: gewichtenVanLijst([2500, 2500, 2500, 1250, 1250]),
+      scores: scoresVanLijst([1.5, -1.5, 0, -0.5, 0.5]),
+    },
+  ]
+  for (const geval of vasteGevallen) {
+    expect(exacteGewogenSom(geval.scores, geval.gewichten).teller).toBe(0n)
+    expect(berekenGewogenScore(geval.scores, geval.gewichten).totaal).toBe(0)
+    const beslissing = beslis(actorInvoerMetGewichten(geval.gewichten, geval.scores))
+    expect(beslissing.score).toBe(0)
+    expect(beslissing.soort).toBe('instemming')
+    gecontroleerd += 1
+  }
+  expect(gecontroleerd).toBe(19)
+})
+
+test('AC2 varianten valideren', () => {
+  const vervangenUitvoerder = invoer({
+    actors: [
+      actor('TEST-uitvoerder-a', ONGELIJKE_TESTGEWICHTEN),
+      actor('TEST-beheerder-b'),
+      actor('TEST-vertegenwoordiger-c'),
+      actor('TEST-uitvoerder-d'),
+    ],
+    voorstel: voorstel({
+      beoordelingen: [
+        beoordeling('TEST-uitvoerder-a', NEGATIEVE_SCORES),
+        beoordeling('TEST-beheerder-b'),
+      ],
+    }),
+    varianten: [
+      variant({
+        variantId: 21,
+        paktBezwaarAanVoor: ['TEST-uitvoerder-a'],
+        voorstel: voorstel({
+          versieId: 'TEST-versie-vervangen-21',
+          uitvoerders: ['TEST-uitvoerder-d'],
+          beoordelingen: [
+            beoordeling('TEST-uitvoerder-d'),
+            beoordeling('TEST-beheerder-b'),
+          ],
+        }),
+      }),
+    ],
+  })
+  expect(() => valideerInstemmingInvoer(vervangenUitvoerder)).toThrow(Validatiefout)
+  try {
+    valideerInstemmingInvoer(vervangenUitvoerder)
+  } catch (fout) {
+    expect(fout).toBeInstanceOf(Validatiefout)
+    const melding = (fout as Validatiefout).onderdeel
+    expect(melding).toMatch(/variant/i)
+    expect(melding).toContain('21')
+    expect(melding).toContain('TEST-uitvoerder-a')
+  }
+
+  const onbekendeActor = invoer({
+    varianten: [
+      variant({
+        variantId: 22,
+        paktBezwaarAanVoor: ['TEST-onbekende-actor'],
+      }),
+    ],
+  })
+  expect(() => valideerInstemmingInvoer(onbekendeActor)).toThrow(Validatiefout)
+  try {
+    valideerInstemmingInvoer(onbekendeActor)
+  } catch (fout) {
+    expect(fout).toBeInstanceOf(Validatiefout)
+    const melding = (fout as Validatiefout).onderdeel
+    expect(melding).toMatch(/variant/i)
+    expect(melding).toContain('22')
+    expect(melding).toContain('TEST-onbekende-actor')
+  }
+
+  const geldig = invoer({
+    varianten: [
+      variant({
+        variantId: 23,
+        paktBezwaarAanVoor: ['TEST-uitvoerder-a'],
+        voorstel: voorstel({
+          versieId: 'TEST-versie-geldig-23',
+          beoordelingen: [
+            beoordeling('TEST-uitvoerder-a', POSITIEVE_SCORES),
+            beoordeling('TEST-beheerder-b'),
+          ],
+        }),
+      }),
+    ],
+  })
+  expect(() => valideerInstemmingInvoer(geldig)).not.toThrow()
+})
+
+test('AC3 escalatie per versie', () => {
+  const versie1 = invoer({
+    voorstel: voorstel({
+      versieId: 'TEST-versie-v1',
+      strijdigeBevoegdheden: [bron('afsprakenlog', 'TEST-conflict-v1')],
+    }),
+  })
+  const escalatiesV1 = bepaalAlleActorBeslissingen(versie1)
+  expect(escalatiesV1.every(item => item.soort === 'escalatie')).toBe(true)
+
+  const versie2 = invoer({
+    voorstel: voorstel({ versieId: 'TEST-versie-v2' }),
+  })
+  const instemmingV2 = bepaalAlleActorBeslissingen(versie2)
+  expect(instemmingV2.every(item => item.soort === 'instemming')).toBe(true)
+  const naOudeEscalatie = bepaalGezamenlijkeBeslissing(versie2, [...escalatiesV1, ...instemmingV2])
+  expect(naOudeEscalatie.actief).toBe(true)
+  expect(naOudeEscalatie.escalatie).toBeNull()
+
+  const anderVoorstel = invoer({
+    voorstel: voorstel({
+      voorstelId: 'TEST-voorstel-ander',
+      strijdigeBevoegdheden: [bron('mandaat', 'TEST-conflict-ander')],
+    }),
+  })
+  const escalatieAnder = bepaalAlleActorBeslissingen(anderVoorstel)
+  const huidigeInstemming = bepaalAlleActorBeslissingen(invoer())
+  const naAnderVoorstel = bepaalGezamenlijkeBeslissing(invoer(), [
+    ...escalatieAnder,
+    ...huidigeInstemming,
+  ])
+  expect(naAnderVoorstel.actief).toBe(true)
+
+  const andereRegels = invoer({
+    spelregelVersie: 'TEST-spelregels-synthetisch-0',
+    voorstel: voorstel({
+      strijdigeBevoegdheden: [bron('rooster', 'TEST-conflict-regels')],
+    }),
+  })
+  const escalatieAndereRegels = bepaalAlleActorBeslissingen(andereRegels)
+  const naAndereRegels = bepaalGezamenlijkeBeslissing(invoer(), [
+    ...escalatieAndereRegels,
+    ...huidigeInstemming,
+  ])
+  expect(naAndereRegels.actief).toBe(true)
+
+  const huidigeEscalatie = invoer({
+    voorstel: voorstel({
+      strijdigeBevoegdheden: [bron('afsprakenlog', 'TEST-conflict-huidig')],
+    }),
+  })
+  const geblokkeerd = gezamenlijk(huidigeEscalatie)
+  expect(geblokkeerd.actief).toBe(false)
+  expect(geblokkeerd.escalatie?.afgesprokenTafel).toBe('TEST-tafel-alfa')
+
+  const alleenBeslissingEscalatie = bepaalGezamenlijkeBeslissing(invoer(), [
+    ...huidigeInstemming.map(item => ({
+      ...item,
+      soort: 'escalatie' as const,
+    })),
+  ])
+  expect(alleenBeslissingEscalatie.actief).toBe(false)
+  expect(alleenBeslissingEscalatie.escalatie?.afgesprokenTafel).toBe('TEST-tafel-alfa')
+})
+
+test('AC4 opruimen zonder gedragswijziging', () => {
+  const domeinBron = readFileSync(new URL('../src/domain/instemming.ts', import.meta.url), 'utf8')
+  const actorsBron = readFileSync(new URL('../src/actors/instemming.ts', import.meta.url), 'utf8')
+  const agreementsBron = readFileSync(new URL('../src/agreements/instemming.ts', import.meta.url), 'utf8')
+  expect(actorsBron).not.toMatch(/\?\? 'betrokkene'/)
+  expect(domeinBron).not.toMatch(/eerdereInstemmingen: Instemming\[\]/)
+  expect(domeinBron).not.toMatch(/eisAanwezig\(invoer, 'eerdereInstemmingen'/)
+  expect(domeinBron).toMatch(/geschrapt veld invoer\.eerdereInstemmingen/)
+  expect(domeinBron).not.toMatch(/vetorecht/)
+  expect(actorsBron).not.toMatch(/vetorecht/)
+  expect(agreementsBron).not.toMatch(/vetorecht/)
+  expect(domeinBron).toMatch(/export function sorteerBeslissingen/)
+  expect(actorsBron).toMatch(/sorteerBeslissingen/)
+  expect(agreementsBron).toMatch(/sorteerBeslissingen/)
+  expect(actorsBron).not.toMatch(/\.sort\(\(a, b\) =>\s*vergelijkTekst\(a\.namensActorId/)
+  expect(agreementsBron).not.toMatch(/function sorteerBeslissingen/)
+
+  const zonderOudVeld = kloon(invoer()) as unknown as Record<string, unknown>
+  delete zonderOudVeld.eerdereInstemmingen
+  expect(() => valideerInstemmingInvoer(zonderOudVeld)).not.toThrow()
+  expect(() => valideerInstemmingInvoer({
+    ...zonderOudVeld,
+    eerdereInstemmingen: [],
+  })).toThrow(/eerdereInstemmingen/)
+
+  const metBetrokkenen = invoer({
+    voorstel: voorstel({
+      uitvoerders: ['TEST-uitvoerder-d', 'TEST-uitvoerder-a'],
+      middelenbeheerders: ['TEST-beheerder-b'],
+      betrokkenen: ['TEST-betrokkene-e'],
+      beoordelingen: [
+        beoordeling('TEST-uitvoerder-a'),
+        beoordeling('TEST-uitvoerder-d'),
+        beoordeling('TEST-beheerder-b'),
+        beoordeling('TEST-betrokkene-e'),
+      ],
+    }),
+  })
+  const beslissingen = bepaalAlleActorBeslissingen(metBetrokkenen)
+  expect(beslissingen.map(item => item.namensActorId)).toEqual([
+    'TEST-beheerder-b',
+    'TEST-betrokkene-e',
+    'TEST-uitvoerder-a',
+    'TEST-uitvoerder-d',
+  ])
+  expect(sorteerBeslissingen([...beslissingen].reverse()).map(item => item.namensActorId)).toEqual(
+    beslissingen.map(item => item.namensActorId),
+  )
+  expect(beslissingen.every(item => !('vetorecht' in item))).toBe(true)
+  expect(gezamenlijk(metBetrokkenen).actief).toBe(true)
+})
+
+test('AC5 controle en harde regels', () => {
+  const bestanden = [
+    '../src/domain/instemming.ts',
+    '../src/actors/instemming.ts',
+    '../src/agreements/instemming.ts',
+  ]
+  for (const bestand of bestanden) {
+    const broncode = readFileSync(new URL(bestand, import.meta.url), 'utf8')
+    expect(broncode).not.toMatch(/Math\.random|Date\.now|new Date|localStorage|sessionStorage|fetch\(|document\.|window\.|from ['"]react/)
+    expect(broncode).not.toMatch(/openai|anthropic/i)
+  }
+  const testbron = readFileSync(new URL('./instemming.test.ts', import.meta.url), 'utf8')
+  expect(testbron).toContain('SYNTHETISCHE TESTGEGEVENS')
+  expect(testbron).toContain('TEST-')
+  expect(testbron).toContain('AC1 exacte nulgrens')
+  expect(testbron).toContain('AC2 varianten valideren')
+  expect(testbron).toContain('AC3 escalatie per versie')
+  expect(testbron).toContain('AC4 opruimen zonder gedragswijziging')
+  expect(testbron).toContain('AC5 controle en harde regels')
+  const herberekend = berekenGewogenScore(
+    scoresVanLijst([-99.99, -95.48, 14.22, 17.83, -20.99]),
+    gewichtenVanLijst([0, 0, 1000, 4500, 4500]),
+  )
+  expect(herberekend.totaal).toBe(0)
+  expect(beslis(invoer()).soort).toBe('instemming')
 })

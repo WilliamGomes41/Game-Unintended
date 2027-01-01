@@ -106,7 +106,6 @@ export type InstemmingInvoer = {
   varianten: Variant[]
   bestuur: Bestuur
   bestaandeAfspraak: Afspraak | null
-  eerdereInstemmingen: Instemming[]
 }
 
 export type GewogenBijdrage = {
@@ -163,7 +162,6 @@ export type ActorBeslissing = {
   mandaatAanpasbaarDoor: string[] | null
   afgesprokenTafel: string | null
   bezwaar: boolean
-  vetorecht: boolean
 }
 
 export type GezamenlijkeBeslissing = {
@@ -444,7 +442,7 @@ function leesVariant(
   if (voorstel.voorstelId !== voorstelId) {
     throw new Validatiefout('variant hoort bij een ander voorstel ' + pad)
   }
-  return {
+  const gelezen: Variant = {
     variantId,
     afstand,
     toegestaan: eisBoolean(eisAanwezig(variant, 'toegestaan', pad), pad + '.toegestaan'),
@@ -454,6 +452,21 @@ function leesVariant(
     ),
     voorstel,
   }
+  for (const actorId of gelezen.paktBezwaarAanVoor) {
+    if (!actorIds.has(actorId)) {
+      throw new Validatiefout(
+        'variant ' + String(variantId) + ' in ' + pad
+          + ' noemt onbekende actor ' + actorId + ' in paktBezwaarAanVoor',
+      )
+    }
+    if (!gelezen.voorstel.beoordelingen.some(item => item.actorId === actorId)) {
+      throw new Validatiefout(
+        'variant ' + String(variantId) + ' in ' + pad
+          + ' mist beoordeling van actor ' + actorId,
+      )
+    }
+  }
+  return gelezen
 }
 
 function leesDelegatie(waarde: unknown, pad: string, actorIds: ReadonlySet<string>): Delegatie {
@@ -541,6 +554,9 @@ export function valideerInstemmingInvoer(waarde: unknown): InstemmingInvoer {
   if (new Set(variantIds).size !== variantIds.length) {
     throw new Validatiefout('dubbele variant-ID')
   }
+  if ('eerdereInstemmingen' in invoer) {
+    throw new Validatiefout('geschrapt veld invoer.eerdereInstemmingen')
+  }
   const bestaande = eisAanwezig(invoer, 'bestaandeAfspraak', 'invoer')
   return {
     spelregelVersie: eisTekst(invoer.spelregelVersie, 'invoer.spelregelVersie'),
@@ -549,10 +565,6 @@ export function valideerInstemmingInvoer(waarde: unknown): InstemmingInvoer {
     varianten,
     bestuur: leesBestuur(eisAanwezig(invoer, 'bestuur', 'invoer'), 'invoer.bestuur', actorIds),
     bestaandeAfspraak: bestaande === null ? null : leesAfspraak(bestaande, 'invoer.bestaandeAfspraak'),
-    eerdereInstemmingen: eisLijst(
-      eisAanwezig(invoer, 'eerdereInstemmingen', 'invoer'),
-      'invoer.eerdereInstemmingen',
-    ).map((item, index) => leesInstemming(item, 'invoer.eerdereInstemmingen[' + index + ']')),
   }
 }
 
@@ -566,6 +578,132 @@ export function beoordelingVan(voorstel: VoorstelVersie, actorId: string): Beoor
   const beoordeling = voorstel.beoordelingen.find(item => item.actorId === actorId)
   if (!beoordeling) throw new Validatiefout('ontbrekende beoordeling van vereiste actor ' + actorId)
   return beoordeling
+}
+
+type GeschaaldeDouble = {
+  mantisse: bigint
+  macht: number
+}
+
+function doubleNaarGeschaald(waarde: number): GeschaaldeDouble {
+  if (!Number.isFinite(waarde)) {
+    throw new Validatiefout('ongeldig getal voor exacte score')
+  }
+  if (waarde === 0) return { mantisse: 0n, macht: 0 }
+  const buffer = new ArrayBuffer(8)
+  const zicht = new DataView(buffer)
+  zicht.setFloat64(0, waarde)
+  const bits = zicht.getBigUint64(0)
+  const teken = bits >> 63n === 1n ? -1n : 1n
+  const exponentBits = Number((bits >> 52n) & 0x7ffn)
+  const fractie = bits & 0xfffffffffffffn
+  if (exponentBits === 0) {
+    return { mantisse: teken * fractie, macht: -1022 - 52 }
+  }
+  return {
+    mantisse: teken * (fractie | (1n << 52n)),
+    macht: exponentBits - 1023 - 52,
+  }
+}
+
+function schaalMetMachtVanTwee(waarde: number, macht: number): number {
+  let resultaat = waarde
+  let rest = macht
+  while (rest > 0) {
+    const stap = rest > 1023 ? 1023 : rest
+    resultaat *= 2 ** stap
+    rest -= stap
+  }
+  while (rest < 0) {
+    const stap = -rest > 1022 ? 1022 : -rest
+    resultaat /= 2 ** stap
+    rest += stap
+  }
+  return resultaat
+}
+
+function bigintNaarGetal(waarde: bigint): number {
+  if (waarde === 0n) return 0
+  const negatief = waarde < 0n
+  let rest = negatief ? -waarde : waarde
+  let macht = 0
+  const bits = rest.toString(2).length
+  if (bits > 53) {
+    const verschuif = bits - 53
+    const masker = (1n << BigInt(verschuif)) - 1n
+    const afgekapt = rest & masker
+    rest >>= BigInt(verschuif)
+    const helft = 1n << BigInt(verschuif - 1)
+    if (afgekapt > helft || (afgekapt === helft && (rest & 1n) === 1n)) {
+      rest += 1n
+    }
+    macht = verschuif
+    if (rest === (1n << 53n)) {
+      rest >>= 1n
+      macht += 1
+    }
+  }
+  const geschaald = schaalMetMachtVanTwee(Number(rest), macht)
+  return negatief ? -geschaald : geschaald
+}
+
+function rationaalNaarGetal(tellerBron: bigint, noemerBron: bigint): number {
+  if (tellerBron === 0n) return 0
+  const negatief = (tellerBron < 0n) !== (noemerBron < 0n)
+  let teller = tellerBron < 0n ? -tellerBron : tellerBron
+  const noemer = noemerBron < 0n ? -noemerBron : noemerBron
+  const tellerBits = teller.toString(2).length
+  const noemerBits = noemer.toString(2).length
+  let macht = 0
+  const gewensteBits = 64
+  const huidigeBits = tellerBits - noemerBits
+  if (huidigeBits < gewensteBits) {
+    const extra = gewensteBits - huidigeBits
+    teller <<= BigInt(extra)
+    macht -= extra
+  }
+  let quotient = teller / noemer
+  const rest = teller % noemer
+  if (rest * 2n > noemer || (rest * 2n === noemer && (quotient & 1n) === 1n)) {
+    quotient += 1n
+  }
+  const geschaald = schaalMetMachtVanTwee(bigintNaarGetal(quotient), macht)
+  if (geschaald === 0) return negatief ? -Number.MIN_VALUE : Number.MIN_VALUE
+  return negatief ? -geschaald : geschaald
+}
+
+function exacteGewogenProductSom(
+  factorscores: Record<Factor, number>,
+  gewichten: Record<Factor, number>,
+): GeschaaldeDouble {
+  const delen = FACTOREN.map(factor => ({
+    geschaald: doubleNaarGeschaald(factorscores[factor]),
+    gewicht: gewichten[factor],
+  }))
+  const machten = delen
+    .filter(deel => deel.geschaald.mantisse !== 0n && deel.gewicht !== 0)
+    .map(deel => deel.geschaald.macht)
+  if (machten.length === 0) return { mantisse: 0n, macht: 0 }
+  const macht = Math.min(...machten)
+  const mantisse = delen.reduce((som, deel) => {
+    if (deel.geschaald.mantisse === 0n || deel.gewicht === 0) return som
+    const verschuif = deel.geschaald.macht - macht
+    return som + (deel.geschaald.mantisse << BigInt(verschuif)) * BigInt(deel.gewicht)
+  }, 0n)
+  return { mantisse, macht }
+}
+
+function exacteScoreNaarGetal(som: GeschaaldeDouble): number {
+  if (som.mantisse === 0n) return 0
+  if (som.macht >= 0) {
+    return rationaalNaarGetal(som.mantisse << BigInt(som.macht), 10000n)
+  }
+  return rationaalNaarGetal(som.mantisse, 10000n << BigInt(-som.macht))
+}
+
+function heeftJuisteTeken(drijvend: number, exacteSom: bigint): boolean {
+  if (drijvend === 0) return false
+  return exacteSom > 0n ? drijvend > 0 : drijvend < 0
 }
 
 export function berekenGewogenScore(
@@ -582,9 +720,16 @@ export function berekenGewogenScore(
       bijdrage: factorscore * (gewicht / 10000),
     }
   })
+  const productSom = exacteGewogenProductSom(factorscores, gewichten)
+  if (productSom.mantisse === 0n) {
+    return { bijdragen, totaal: 0 }
+  }
+  const drijvend = bijdragen.reduce((som, item) => som + item.bijdrage, 0)
   return {
     bijdragen,
-    totaal: bijdragen.reduce((som, item) => som + item.bijdrage, 0),
+    totaal: heeftJuisteTeken(drijvend, productSom.mantisse)
+      ? drijvend
+      : exacteScoreNaarGetal(productSom),
   }
 }
 
@@ -642,5 +787,11 @@ export function sorteerInstemmingen(instemmingen: readonly Instemming[]): Instem
     vergelijkTekst(a.namensActorId, b.namensActorId)
     || vergelijkTekst(a.actorId, b.actorId)
     || vergelijkTekst(a.versieId, b.versieId),
+  )
+}
+
+export function sorteerBeslissingen(beslissingen: readonly ActorBeslissing[]): ActorBeslissing[] {
+  return [...beslissingen].sort((a, b) =>
+    vergelijkTekst(a.namensActorId, b.namensActorId) || vergelijkTekst(a.actorId, b.actorId),
   )
 }

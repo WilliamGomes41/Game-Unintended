@@ -1,24 +1,18 @@
 import {
   Validatiefout,
   heeftGeldigeDelegatie,
+  sorteerBeslissingen,
   sorteerInstemmingen,
   sorteerTeksten,
   uniekeTeksten,
   valideerInstemmingInvoer,
   vereisteBeslisserIds,
-  vergelijkTekst,
   type ActorBeslissing,
   type Afspraak,
   type GezamenlijkeBeslissing,
   type Instemming,
   type InstemmingInvoer,
 } from '../domain/instemming'
-
-function sorteerBeslissingen(beslissingen: readonly ActorBeslissing[]): ActorBeslissing[] {
-  return [...beslissingen].sort((a, b) =>
-    vergelijkTekst(a.namensActorId, b.namensActorId) || vergelijkTekst(a.actorId, b.actorId),
-  )
-}
 
 function leesBeslissingen(waarde: unknown): ActorBeslissing[] {
   if (!Array.isArray(waarde)) throw new Validatiefout('ongeldige lijst individuele beslissingen')
@@ -75,7 +69,12 @@ function kopieerAfspraak(afspraak: Afspraak | null): Afspraak | null {
 
 function heeftEscalatie(invoer: InstemmingInvoer, beslissingen: readonly ActorBeslissing[]): boolean {
   if (invoer.voorstel.strijdigeBevoegdheden.length > 0) return true
-  return beslissingen.some(beslissing => beslissing.soort === 'escalatie')
+  return beslissingen.some(beslissing =>
+    beslissing.soort === 'escalatie'
+    && beslissing.voorstelId === invoer.voorstel.voorstelId
+    && beslissing.versieId === invoer.voorstel.versieId
+    && beslissing.spelregelVersie === invoer.spelregelVersie,
+  )
 }
 
 export function bepaalVereisteBeslissers(ruweInvoer: unknown): string[] {
