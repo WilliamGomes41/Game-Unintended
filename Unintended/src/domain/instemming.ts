@@ -106,7 +106,6 @@ export type InstemmingInvoer = {
   varianten: Variant[]
   bestuur: Bestuur
   bestaandeAfspraak: Afspraak | null
-  eerdereInstemmingen: Instemming[]
 }
 
 export type GewogenBijdrage = {
@@ -163,7 +162,6 @@ export type ActorBeslissing = {
   mandaatAanpasbaarDoor: string[] | null
   afgesprokenTafel: string | null
   bezwaar: boolean
-  vetorecht: boolean
 }
 
 export type GezamenlijkeBeslissing = {
@@ -444,7 +442,7 @@ function leesVariant(
   if (voorstel.voorstelId !== voorstelId) {
     throw new Validatiefout('variant hoort bij een ander voorstel ' + pad)
   }
-  return {
+  const gelezen: Variant = {
     variantId,
     afstand,
     toegestaan: eisBoolean(eisAanwezig(variant, 'toegestaan', pad), pad + '.toegestaan'),
@@ -454,6 +452,21 @@ function leesVariant(
     ),
     voorstel,
   }
+  for (const actorId of gelezen.paktBezwaarAanVoor) {
+    if (!actorIds.has(actorId)) {
+      throw new Validatiefout(
+        'variant ' + String(variantId) + ' in ' + pad
+          + ' noemt onbekende actor ' + actorId + ' in paktBezwaarAanVoor',
+      )
+    }
+    if (!gelezen.voorstel.beoordelingen.some(item => item.actorId === actorId)) {
+      throw new Validatiefout(
+        'variant ' + String(variantId) + ' in ' + pad
+          + ' mist beoordeling van actor ' + actorId,
+      )
+    }
+  }
+  return gelezen
 }
 
 function leesDelegatie(waarde: unknown, pad: string, actorIds: ReadonlySet<string>): Delegatie {
@@ -541,6 +554,9 @@ export function valideerInstemmingInvoer(waarde: unknown): InstemmingInvoer {
   if (new Set(variantIds).size !== variantIds.length) {
     throw new Validatiefout('dubbele variant-ID')
   }
+  if ('eerdereInstemmingen' in invoer) {
+    throw new Validatiefout('geschrapt veld invoer.eerdereInstemmingen')
+  }
   const bestaande = eisAanwezig(invoer, 'bestaandeAfspraak', 'invoer')
   return {
     spelregelVersie: eisTekst(invoer.spelregelVersie, 'invoer.spelregelVersie'),
@@ -549,10 +565,6 @@ export function valideerInstemmingInvoer(waarde: unknown): InstemmingInvoer {
     varianten,
     bestuur: leesBestuur(eisAanwezig(invoer, 'bestuur', 'invoer'), 'invoer.bestuur', actorIds),
     bestaandeAfspraak: bestaande === null ? null : leesAfspraak(bestaande, 'invoer.bestaandeAfspraak'),
-    eerdereInstemmingen: eisLijst(
-      eisAanwezig(invoer, 'eerdereInstemmingen', 'invoer'),
-      'invoer.eerdereInstemmingen',
-    ).map((item, index) => leesInstemming(item, 'invoer.eerdereInstemmingen[' + index + ']')),
   }
 }
 
@@ -566,6 +578,108 @@ export function beoordelingVan(voorstel: VoorstelVersie, actorId: string): Beoor
   const beoordeling = voorstel.beoordelingen.find(item => item.actorId === actorId)
   if (!beoordeling) throw new Validatiefout('ontbrekende beoordeling van vereiste actor ' + actorId)
   return beoordeling
+}
+
+type Breuk = {
+  teller: bigint
+  noemer: bigint
+}
+
+function grootsteGemeneDeler(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a
+  let y = b < 0n ? -b : b
+  while (y !== 0n) {
+    const rest = x % y
+    x = y
+    y = rest
+  }
+  return x === 0n ? 1n : x
+}
+
+function vereenvoudigBreuk(breuk: Breuk): Breuk {
+  const deler = grootsteGemeneDeler(breuk.teller, breuk.noemer)
+  const teken = breuk.noemer < 0n ? -1n : 1n
+  return {
+    teller: (breuk.teller / deler) * teken,
+    noemer: (breuk.noemer / deler) * teken,
+  }
+}
+
+function doubleNaarBreuk(waarde: number): Breuk {
+  if (!Number.isFinite(waarde)) {
+    throw new Validatiefout('ongeldig getal voor exacte score')
+  }
+  if (waarde === 0) return { teller: 0n, noemer: 1n }
+  const buffer = new ArrayBuffer(8)
+  const zicht = new DataView(buffer)
+  zicht.setFloat64(0, waarde)
+  const bits = zicht.getBigUint64(0)
+  const teken = bits >> 63n === 1n ? -1n : 1n
+  const exponentBits = Number((bits >> 52n) & 0x7ffn)
+  const fractie = bits & 0xfffffffffffffn
+  let teller: bigint
+  let macht: number
+  if (exponentBits === 0) {
+    teller = fractie
+    macht = -1022 - 52
+  } else {
+    teller = fractie | (1n << 52n)
+    macht = exponentBits - 1023 - 52
+  }
+  teller *= teken
+  if (macht >= 0) return vereenvoudigBreuk({ teller: teller << BigInt(macht), noemer: 1n })
+  return vereenvoudigBreuk({ teller, noemer: 1n << BigInt(-macht) })
+}
+
+function telBreukenOp(a: Breuk, b: Breuk): Breuk {
+  return vereenvoudigBreuk({
+    teller: a.teller * b.noemer + b.teller * a.noemer,
+    noemer: a.noemer * b.noemer,
+  })
+}
+
+function vermenigvuldigBreuken(a: Breuk, b: Breuk): Breuk {
+  return vereenvoudigBreuk({
+    teller: a.teller * b.teller,
+    noemer: a.noemer * b.noemer,
+  })
+}
+
+function breukNaarGetal(breuk: Breuk): number {
+  const vereenvoudigd = vereenvoudigBreuk(breuk)
+  if (vereenvoudigd.teller === 0n) return 0
+  const negatief = vereenvoudigd.teller < 0n
+  let teller = negatief ? -vereenvoudigd.teller : vereenvoudigd.teller
+  let noemer = vereenvoudigd.noemer
+  const tellerBits = teller.toString(2).length
+  const noemerBits = noemer.toString(2).length
+  const maxBits = tellerBits > noemerBits ? tellerBits : noemerBits
+  if (maxBits > 53) {
+    const verschuif = BigInt(maxBits - 53)
+    teller >>= verschuif
+    noemer >>= verschuif
+    if (noemer === 0n) return negatief ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY
+    if (teller === 0n) return negatief ? -Number.MIN_VALUE : Number.MIN_VALUE
+  }
+  const waarde = Number(teller) / Number(noemer)
+  if (waarde === 0) return negatief ? -Number.MIN_VALUE : Number.MIN_VALUE
+  return negatief ? -waarde : waarde
+}
+
+function exacteGewogenProductSom(
+  factorscores: Record<Factor, number>,
+  gewichten: Record<Factor, number>,
+): Breuk {
+  return FACTOREN.reduce(
+    (som, factor) => telBreukenOp(
+      som,
+      vermenigvuldigBreuken(
+        doubleNaarBreuk(factorscores[factor]),
+        { teller: BigInt(gewichten[factor]), noemer: 1n },
+      ),
+    ),
+    { teller: 0n, noemer: 1n },
+  )
 }
 
 export function berekenGewogenScore(
@@ -582,9 +696,12 @@ export function berekenGewogenScore(
       bijdrage: factorscore * (gewicht / 10000),
     }
   })
+  const productSom = exacteGewogenProductSom(factorscores, gewichten)
   return {
     bijdragen,
-    totaal: bijdragen.reduce((som, item) => som + item.bijdrage, 0),
+    totaal: productSom.teller === 0n
+      ? 0
+      : breukNaarGetal(vermenigvuldigBreuken(productSom, { teller: 1n, noemer: 10000n })),
   }
 }
 
@@ -642,5 +759,11 @@ export function sorteerInstemmingen(instemmingen: readonly Instemming[]): Instem
     vergelijkTekst(a.namensActorId, b.namensActorId)
     || vergelijkTekst(a.actorId, b.actorId)
     || vergelijkTekst(a.versieId, b.versieId),
+  )
+}
+
+export function sorteerBeslissingen(beslissingen: readonly ActorBeslissing[]): ActorBeslissing[] {
+  return [...beslissingen].sort((a, b) =>
+    vergelijkTekst(a.namensActorId, b.namensActorId) || vergelijkTekst(a.actorId, b.actorId),
   )
 }
