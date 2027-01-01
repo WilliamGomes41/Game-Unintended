@@ -488,9 +488,8 @@ export function beoordeelMissie2(proeven: Proef[]): Beoordeling {
   }
 
   const viaVergelijking = herhaaldeFout && onderscheidendeVergelijking
-  const viaCombinatie = onverwachteCombinatie && reproduceerbaar && herhaaldeFout
   return {
-    afgerond: viaVergelijking || viaCombinatie,
+    afgerond: viaVergelijking,
     herhaaldeFout,
     onderscheidendeVergelijking,
     onverwachteCombinatie,

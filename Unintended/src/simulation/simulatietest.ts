@@ -23,7 +23,7 @@ export type Geval = {
 
 export type SimulatieInvoer = {
   scenario: Missie2Scenario
-  tijdsbudget: number
+  tijdsbudget?: number
   seed: number
   aantalRuns: number
   gevallen?: Geval[]
@@ -77,11 +77,15 @@ export type SimulatieRapport = {
 }
 
 export const STREEFWAARDE_WILLEKEURIG = 0.1
+export const STANDAARD_TIJDSBUDGET = 3
 
 const STRATEGIEEN: StrategieNaam[] = ['willekeurig', 'vaste-route', 'onderzoek']
 
 const MELDING_GOKKEN_EVEN_GOED =
   'Gokken werkt even goed als onderzoek; dit moet worden onderzocht voordat de demo wordt uitgebreid.'
+
+const MELDING_GOKKEN_BETER =
+  'Gokken scoort beter dan onderzoek; dit moet worden onderzocht voordat de demo wordt uitgebreid.'
 
 export function maakGenerator(seed: number): () => number {
   let toestand = seed >>> 0
@@ -103,10 +107,13 @@ export function vergelijkGokkenMetOnderzoek(
   onderzoekAandeel: number,
 ): { evenGoed: boolean; melding: string | null } {
   const evenGoed = willekeurigAandeel === onderzoekAandeel
-  return {
-    evenGoed,
-    melding: evenGoed ? MELDING_GOKKEN_EVEN_GOED : null,
+  if (evenGoed) {
+    return { evenGoed, melding: MELDING_GOKKEN_EVEN_GOED }
   }
+  if (willekeurigAandeel > onderzoekAandeel) {
+    return { evenGoed, melding: MELDING_GOKKEN_BETER }
+  }
+  return { evenGoed, melding: null }
 }
 
 export function mechanismeVanWereld(scenario: Missie2Scenario, wereldId: string): string {
@@ -332,7 +339,8 @@ function uniekeTeksten(waarden: string[]): string[] {
 }
 
 export function voerSimulatietestUit(invoer: SimulatieInvoer): SimulatieRapport {
-  eisPositiefGeheel(invoer.tijdsbudget, 'tijdsbudget')
+  const tijdsbudget = invoer.tijdsbudget ?? STANDAARD_TIJDSBUDGET
+  eisPositiefGeheel(tijdsbudget, 'tijdsbudget')
   eisPositiefGeheel(invoer.aantalRuns, 'aantalRuns')
   if (!Number.isInteger(invoer.seed)) throw new Error('Ongeldige invoer: seed')
 
@@ -341,7 +349,7 @@ export function voerSimulatietestUit(invoer: SimulatieInvoer): SimulatieRapport 
 
   const oplosbaarheid = new Map<string, boolean>()
   for (const geval of gevallen) {
-    oplosbaarheid.set(geval.id, isGevalOplosbaar(invoer.scenario, geval, invoer.tijdsbudget))
+    oplosbaarheid.set(geval.id, isGevalOplosbaar(invoer.scenario, geval, tijdsbudget))
   }
 
   const runs: RunUitslag[] = []
@@ -355,10 +363,10 @@ export function voerSimulatietestUit(invoer: SimulatieInvoer): SimulatieRapport 
           invoer.scenario,
           geval,
           strategie,
-          invoer.tijdsbudget,
+          tijdsbudget,
           runSeed,
         )
-        if (gespeeld.zetten.length > invoer.tijdsbudget) {
+        if (gespeeld.zetten.length > tijdsbudget) {
           throw new Error('Strategie overschreed het tijdsbudget')
         }
         runs.push({
@@ -421,7 +429,7 @@ export function voerSimulatietestUit(invoer: SimulatieInvoer): SimulatieRapport 
 
   return {
     seed: invoer.seed,
-    tijdsbudget: invoer.tijdsbudget,
+    tijdsbudget,
     aantalRuns: invoer.aantalRuns,
     gebruikteMechanismen: mechanismen,
     gebruikteRoosters: uniekeTeksten(gevallen.map(geval => geval.roosterId)),
