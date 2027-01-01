@@ -1637,6 +1637,79 @@ test('vooruitblik houdt huidige reserveringsregel naast eerdere boeking', () => 
   )).toBe(true)
 })
 
+function lateAfhankelijkheidInvoer(): PlannerInvoer {
+  return basisInvoer({
+    huidigeTijd: 10,
+    planningshorizon: { begin: 0, eind: 80 },
+    reserveringen: [{
+      id: 'TEST-reservering-1',
+      specialistId: 'TEST-specialist-1',
+      regels: [
+        { boekingVan: 0, boekingTot: 80, gereserveerdVan: 25, gereserveerdTot: 30 },
+      ],
+    }],
+    acties: [
+      ...basisInvoer().acties,
+      { soort: 'TEST-onderzoek', tijdkosten: 12, bezetting: 1 },
+    ],
+    opdrachten: [
+      {
+        id: 'TEST-onderzoek',
+        actieSoort: 'TEST-onderzoek',
+        specialistIds: ['TEST-specialist-2'],
+        afhankelijkVan: [],
+        reserveringId: null,
+      },
+      {
+        id: 'TEST-aanpassing',
+        actieSoort: 'TEST-werk',
+        specialistIds: ['TEST-specialist-1'],
+        afhankelijkVan: ['TEST-onderzoek'],
+        reserveringId: 'TEST-reservering-1',
+      },
+    ],
+    routes: [{
+      id: 'TEST-route-te-laat',
+      soort: 'definitief',
+      opdrachtIds: ['TEST-onderzoek', 'TEST-aanpassing'],
+      zelfstandigeVolledigeDienstcyclus: false,
+    }],
+    specialisten: [
+      { id: 'TEST-specialist-1', beschikbaarVan: 0, beschikbaarTot: 80 },
+      { id: 'TEST-specialist-2', beschikbaarVan: 14, beschikbaarTot: 80 },
+    ],
+    verplichteTestperiode: { duur: 0, afhankelijkVan: [], specialistIds: [] },
+  })
+}
+
+test('vooruitblik plaatst ontbrekende afhankelijkheid op tijd voor gepland werk', () => {
+  const start = maakPlannerToestand(lateAfhankelijkheidInvoer())
+  const gereserveerd = planWerkIn(start, 'TEST-aanpassing', 25)
+  expect(gereserveerd.toestand.planning[0]?.start).toBe(25)
+  expect(gereserveerd.toestand.planning[0]?.eind).toBe(30)
+  expect(() => planWerkIn(gereserveerd.toestand, 'TEST-onderzoek', 14)).toThrow(/begint voor afhankelijkheid/)
+  expect(() => voerPlanningUit(gereserveerd.toestand)).toThrow(/afhankelijkheid/)
+
+  const blik = berekenVooruitblik(gereserveerd.toestand)
+  const route = blik.routes.find(item => item.routeId === 'TEST-route-te-laat')
+  expect(route?.haalbaar).toBe(false)
+  expect(route?.stappen.find(stap => stap.id === 'TEST-onderzoek')?.start).not.toBe(14)
+  expect(blik.laatsteRouteWeggevallen).toBe(true)
+})
+
+test('later inplannen weigert te laat klare afhankelijkheid', () => {
+  const start = maakPlannerToestand(lateAfhankelijkheidInvoer())
+  const gereserveerd = planWerkIn(start, 'TEST-aanpassing', 25)
+  expect(() => planWerkIn(gereserveerd.toestand, 'TEST-onderzoek', 14)).toThrow(
+    /TEST-aanpassing begint voor afhankelijkheid TEST-onderzoek/,
+  )
+  expect(gereserveerd.toestand.planning.map(item => item.opdrachtId)).toEqual(['TEST-aanpassing'])
+
+  const opTijd = maakPlannerToestand(lateAfhankelijkheidInvoer())
+  const eerstGereserveerd = planWerkIn(opTijd, 'TEST-aanpassing', 25)
+  expect(() => planWerkIn(eerstGereserveerd.toestand, 'TEST-onderzoek', 13)).toThrow(/niet beschikbaar|beschikbaar/)
+})
+
 test('Klokregel AC5 controle en harde regels', () => {
   const start = toestand({ huidigeTijd: 10 })
   const gepland = planWerkIn(start, 'TEST-opdracht-a', 10)

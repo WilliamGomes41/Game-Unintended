@@ -1124,6 +1124,21 @@ function eindVanOpdracht(stappen: GeplandeStap[], opdrachtId: string): number | 
   return stap ? stap.eind : null
 }
 
+function laatsteEindVoorGeplandAfhankelijkWerk(
+  toestand: PlannerToestand,
+  stappen: GeplandeStap[],
+  opdrachtId: string,
+): number | null {
+  let limiet: number | null = null
+  for (const stap of stappen) {
+    if (stap.soort !== 'opdracht') continue
+    const andere = zoekOpdracht(toestand.opdrachten, stap.id)
+    if (!andere.afhankelijkVan.includes(opdrachtId)) continue
+    limiet = limiet === null ? stap.start : Math.min(limiet, stap.start)
+  }
+  return limiet
+}
+
 function handtekening(stappen: GeplandeStap[]): string {
   return stappen.map(stap => stap.soort + ':' + stap.id + ':' + String(stap.start)).join('|')
 }
@@ -1319,6 +1334,22 @@ function zoekVroegstePlanning(
           vroegsteEind: null,
           horizonEind: toestand.planningshorizon.eind,
           gegevens: redenGeenVrijVenster(toestand, opdracht, duur, boekingsmoment),
+        }
+        continue
+      }
+      const eind = start + duur
+      const limiet = laatsteEindVoorGeplandAfhankelijkWerk(toestand, stappen, opdracht.id)
+      if (limiet !== null && eind > limiet) {
+        laatsteFout = {
+          soort: 'opdracht',
+          id: opdracht.id,
+          vroegsteEind: eind,
+          horizonEind: toestand.planningshorizon.eind,
+          gegevens: [
+            'afhankelijkheid ' + opdracht.id + ' is niet op tijd klaar voor gepland werk',
+            'eind ' + String(eind),
+            'uiterlijk ' + String(limiet),
+          ],
         }
         continue
       }
