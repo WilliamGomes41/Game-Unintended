@@ -25,7 +25,9 @@ Voeg bij gedragswijzigingen een gerichte Vitest-test toe of pas de relevante tes
 
 ## Voor de eerste wijziging van src of tests
 
-- Lees de [pilotprocedure](docs/agent-pilot.md). Gebruik de gecontroleerde versie van main en voer vanuit Unintended `npm run intake -- <nummer>` uit. Stop bij ontbrekende goedkeuring, onduidelijkheid of een mislukte controle.
-- Intake alleen geeft geen schrijfrechten. Vereis ook een onafhankelijke, actuele vrijgave voor de afgebakende werkruimte. Meld een ontbrekende startservice. Keur nooit zelf een opdracht of tegenproef goed.
+- Lees de [pilotprocedure](docs/agent-pilot.md). Gebruik de gecontroleerde versie van main. Stop bij ontbrekende GO, onduidelijkheid of een mislukte controle.
+- De bouwagent zet de Agentopdracht klaar met het sjabloon en het label ready-for-agent. Alleen de eigenaar draait `npm run intake -- <nummer>` en plaatst `GO <vingerafdruk>`. Een STOP-commentaar trekt de GO in.
+- Na een geldige GO en groene intake mag een cloud coding agent schrijven op `agent/<nummer>`, uitsluitend op de paden uit de opdracht. Keur nooit zelf een opdracht of tegenproef goed.
+- De bouwagent controleert de PR: `npm run check` groen, alleen toegestane paden, harde regels gehouden, en in de PR staat wat getest is en wat openstaat. Alleen de eigenaar merget.
 - Beperk een product-PR tot de vastgelegde bestanden op agent/<nummer>. Wijzig controlecode, CI, toegangsbeleid en afhankelijkheden uitsluitend via aparte beheeropdrachten.
 - Controleer bij een fout de grondoorzaak, andere getroffen plaatsen en de gemiste controle. Leg een regressieproef vast en bewijs dat de oorspronkelijke fout wordt herkend.
