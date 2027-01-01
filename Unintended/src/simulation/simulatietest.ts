@@ -412,9 +412,12 @@ export function voerSimulatietestUit(invoer: SimulatieInvoer): SimulatieRapport 
 
   const willekeurig = perStrategie.find(item => item.strategie === 'willekeurig')
   const onderzoek = perStrategie.find(item => item.strategie === 'onderzoek')
+  const aantalOplosbareMetingen = willekeurig?.aantalOplosbaar ?? 0
   const willekeurigAandeel = willekeurig?.aandeelSucces ?? 0
   const onderzoekAandeel = onderzoek?.aandeelSucces ?? 0
   const vergelijking = vergelijkGokkenMetOnderzoek(willekeurigAandeel, onderzoekAandeel)
+  const onderStreefwaarde = aantalOplosbareMetingen > 0
+    && ligtOnderStreefwaarde(willekeurigAandeel)
 
   return {
     seed: invoer.seed,
@@ -428,7 +431,7 @@ export function voerSimulatietestUit(invoer: SimulatieInvoer): SimulatieRapport 
     perMechanisme,
     willekeurigAandeel,
     onderzoekAandeel,
-    onderStreefwaarde: ligtOnderStreefwaarde(willekeurigAandeel),
+    onderStreefwaarde,
     gokkenEvenGoedAlsOnderzoek: vergelijking.evenGoed,
     melding: vergelijking.melding,
     runs,

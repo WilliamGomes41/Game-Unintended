@@ -309,6 +309,16 @@ test('AC4 toetst willekeurig succes aan minder dan 10 procent', () => {
   expect(rapport.willekeurigAandeel).toBe(scoreVan(rapport, 'willekeurig').aandeelSucces)
   expect(rapport.onderStreefwaarde).toBe(ligtOnderStreefwaarde(rapport.willekeurigAandeel))
   expect(rapport.onderStreefwaarde).toBe(rapport.willekeurigAandeel < 0.1)
+
+  const zonderOplosbaar = voerSimulatietestUit({
+    scenario: voorbeeldScenario,
+    tijdsbudget: 1,
+    seed: SEED,
+    aantalRuns: 4,
+  })
+  expect(zonderOplosbaar.oplosbareGevallen).toEqual([])
+  expect(zonderOplosbaar.willekeurigAandeel).toBe(0)
+  expect(zonderOplosbaar.onderStreefwaarde).toBe(false)
 })
 
 test('AC5 meldt wanneer gokken even goed werkt als onderzoek', () => {
