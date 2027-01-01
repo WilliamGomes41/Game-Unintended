@@ -1710,6 +1710,150 @@ test('later inplannen weigert te laat klare afhankelijkheid', () => {
   expect(() => planWerkIn(eerstGereserveerd.toestand, 'TEST-onderzoek', 13)).toThrow(/niet beschikbaar|beschikbaar/)
 })
 
+test('vooruitblik houdt rekening met gepland werk buiten de route', () => {
+  const start = maakPlannerToestand(basisInvoer({
+    huidigeTijd: 10,
+    planningshorizon: { begin: 0, eind: 80 },
+    acties: [
+      { soort: 'TEST-lang', tijdkosten: 5, bezetting: 1 },
+      { soort: 'TEST-kort', tijdkosten: 1, bezetting: 1 },
+    ],
+    opdrachten: [
+      {
+        id: 'TEST-a',
+        actieSoort: 'TEST-lang',
+        specialistIds: ['TEST-specialist-1'],
+        afhankelijkVan: [],
+        reserveringId: null,
+      },
+      {
+        id: 'TEST-b',
+        actieSoort: 'TEST-kort',
+        specialistIds: ['TEST-specialist-1'],
+        afhankelijkVan: ['TEST-a'],
+        reserveringId: null,
+      },
+      {
+        id: 'TEST-vroeg',
+        actieSoort: 'TEST-kort',
+        specialistIds: ['TEST-specialist-2'],
+        afhankelijkVan: ['TEST-a'],
+        reserveringId: null,
+      },
+    ],
+    routes: [{
+      id: 'TEST-route-r',
+      soort: 'definitief',
+      opdrachtIds: ['TEST-b'],
+      zelfstandigeVolledigeDienstcyclus: false,
+    }],
+    verplichteTestperiode: { duur: 0, afhankelijkVan: [], specialistIds: [] },
+  }))
+  const metVroeg = planWerkIn(start, 'TEST-vroeg', 11)
+  expect(metVroeg.toestand.planning[0]?.start).toBe(11)
+  expect(metVroeg.toestand.planning[0]?.eind).toBe(12)
+  expect(() => planWerkIn(metVroeg.toestand, 'TEST-a', 10)).toThrow(/TEST-vroeg begint voor afhankelijkheid TEST-a/)
+
+  const blik = berekenVooruitblik(metVroeg.toestand)
+  const route = blik.routes.find(item => item.routeId === 'TEST-route-r')
+  expect(route?.haalbaar).toBe(false)
+  expect(route?.stappen.find(stap => stap.id === 'TEST-a')?.eind).not.toBe(15)
+})
+
+function volgendeSeed(seed: number): number {
+  return (seed * 48271) % 2147483647
+}
+
+function kies(seed: number, grens: number): { seed: number; waarde: number } {
+  const volgende = volgendeSeed(seed)
+  return { seed: volgende, waarde: volgende % grens }
+}
+
+test('haalbare vooruitblikroutes zijn stap voor stap in te plannen', () => {
+  let seed = 20270101
+  let gecontroleerd = 0
+  for (let geval = 0; geval < 220; geval++) {
+    let keuze = kies(seed, 3)
+    seed = keuze.seed
+    const aantalTaken = 2 + keuze.waarde
+    keuze = kies(seed, 2)
+    seed = keuze.seed
+    const huidigeTijd = 10 + keuze.waarde
+    const opdrachten = []
+    for (let i = 0; i < aantalTaken; i++) {
+      keuze = kies(seed, 2)
+      seed = keuze.seed
+      const specialist = keuze.waarde === 0 ? 'TEST-specialist-1' : 'TEST-specialist-2'
+      keuze = kies(seed, 2)
+      seed = keuze.seed
+      const duurSoort = keuze.waarde === 0 ? 'TEST-kort' : 'TEST-werk'
+      const afhankelijkVan: string[] = []
+      if (i > 0) {
+        keuze = kies(seed, 2)
+        seed = keuze.seed
+        if (keuze.waarde === 1) afhankelijkVan.push('TEST-taak-' + String(i - 1))
+      }
+      opdrachten.push({
+        id: 'TEST-taak-' + String(i),
+        actieSoort: duurSoort,
+        specialistIds: [specialist],
+        afhankelijkVan,
+        reserveringId: null,
+      })
+    }
+    keuze = kies(seed, aantalTaken)
+    seed = keuze.seed
+    const routeTaak = 'TEST-taak-' + String(keuze.waarde)
+    let toestandNu = maakPlannerToestand(basisInvoer({
+      huidigeTijd,
+      planningshorizon: { begin: 0, eind: 80 },
+      opdrachten,
+      routes: [{
+        id: 'TEST-route-eigenschap',
+        soort: 'definitief',
+        opdrachtIds: [routeTaak],
+        zelfstandigeVolledigeDienstcyclus: false,
+      }],
+      verplichteTestperiode: { duur: 0, afhankelijkVan: [], specialistIds: [] },
+    }))
+    keuze = kies(seed, aantalTaken)
+    seed = keuze.seed
+    const vooraf = 'TEST-taak-' + String(keuze.waarde)
+    keuze = kies(seed, 4)
+    seed = keuze.seed
+    if (keuze.waarde > 0) {
+      const startVooraf = huidigeTijd + keuze.waarde
+      try {
+        toestandNu = planWerkIn(toestandNu, vooraf, startVooraf).toestand
+      } catch {
+        // Ongeldige voorafplanning overslaan; de generator blijft deterministisch.
+      }
+    }
+
+    const blik = berekenVooruitblik(toestandNu)
+    const route = blik.routes.find(item => item.routeId === 'TEST-route-eigenschap')
+    if (!route?.haalbaar) continue
+
+    const nodig = new Set(route.gebruikteAfhankelijkheden.map(item => item.opdrachtId))
+    const buitenRouteMist = toestandNu.planning.some(gepland => {
+      if (nodig.has(gepland.opdrachtId)) return false
+      const opdracht = toestandNu.opdrachten.find(item => item.id === gepland.opdrachtId)
+      return Boolean(opdracht?.afhankelijkVan.some(id => !toestandNu.planning.some(item => item.opdrachtId === id)))
+    })
+    if (buitenRouteMist) continue
+
+    const tePlannen = route.stappen
+      .filter(stap => stap.soort === 'opdracht')
+      .filter(stap => !toestandNu.planning.some(item => item.opdrachtId === stap.id))
+      .sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1))
+    for (const stap of tePlannen) {
+      toestandNu = planWerkIn(toestandNu, stap.id, stap.start).toestand
+    }
+    gecontroleerd += 1
+  }
+  expect(gecontroleerd).toBeGreaterThan(0)
+})
+
 test('Klokregel AC5 controle en harde regels', () => {
   const start = toestand({ huidigeTijd: 10 })
   const gepland = planWerkIn(start, 'TEST-opdracht-a', 10)

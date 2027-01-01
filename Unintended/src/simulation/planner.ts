@@ -1124,19 +1124,38 @@ function eindVanOpdracht(stappen: GeplandeStap[], opdrachtId: string): number | 
   return stap ? stap.eind : null
 }
 
-function laatsteEindVoorGeplandAfhankelijkWerk(
+function uitersteEindVoorAfhankelijkWerk(
   toestand: PlannerToestand,
-  stappen: GeplandeStap[],
   opdrachtId: string,
+  extraStappen: GeplandeStap[],
 ): number | null {
   let limiet: number | null = null
-  for (const stap of stappen) {
+  const gezien = new Set<string>()
+  const neemStart = (id: string, start: number) => {
+    if (gezien.has(id)) return
+    gezien.add(id)
+    const andere = toestand.opdrachten.find(item => item.id === id)
+    if (!andere?.afhankelijkVan.includes(opdrachtId)) return
+    limiet = limiet === null ? start : Math.min(limiet, start)
+  }
+  for (const gepland of toestand.planning) {
+    neemStart(gepland.opdrachtId, gepland.start)
+  }
+  for (const stap of extraStappen) {
     if (stap.soort !== 'opdracht') continue
-    const andere = zoekOpdracht(toestand.opdrachten, stap.id)
-    if (!andere.afhankelijkVan.includes(opdrachtId)) continue
-    limiet = limiet === null ? stap.start : Math.min(limiet, stap.start)
+    neemStart(stap.id, stap.start)
   }
   return limiet
+}
+
+function opdrachtEindigtOpTijdVoorAfhankelijkWerk(
+  toestand: PlannerToestand,
+  opdrachtId: string,
+  eind: number,
+  extraStappen: GeplandeStap[],
+): boolean {
+  const limiet = uitersteEindVoorAfhankelijkWerk(toestand, opdrachtId, extraStappen)
+  return limiet === null || eind <= limiet
 }
 
 function handtekening(stappen: GeplandeStap[]): string {
@@ -1338,8 +1357,8 @@ function zoekVroegstePlanning(
         continue
       }
       const eind = start + duur
-      const limiet = laatsteEindVoorGeplandAfhankelijkWerk(toestand, stappen, opdracht.id)
-      if (limiet !== null && eind > limiet) {
+      if (!opdrachtEindigtOpTijdVoorAfhankelijkWerk(toestand, opdracht.id, eind, stappen)) {
+        const limiet = uitersteEindVoorAfhankelijkWerk(toestand, opdracht.id, stappen)
         laatsteFout = {
           soort: 'opdracht',
           id: opdracht.id,
@@ -1649,11 +1668,14 @@ export function planWerkIn(
   }
   const bezet = bezettingVrij(toestand, opdracht.specialistIds, start, eind, opdracht)
   if (bezet) throw new Planningsfout(bezet)
-  for (const gepland of toestand.planning) {
-    const andere = toestand.opdrachten.find(item => item.id === gepland.opdrachtId)
-    if (andere?.afhankelijkVan.includes(opdrachtId) && eind > gepland.start) {
-      throw new Planningsfout('opdracht ' + gepland.opdrachtId + ' begint voor afhankelijkheid ' + opdrachtId)
-    }
+  if (!opdrachtEindigtOpTijdVoorAfhankelijkWerk(toestand, opdrachtId, eind, [])) {
+    const afhankelijk = toestand.planning.find(gepland => {
+      const andere = toestand.opdrachten.find(item => item.id === gepland.opdrachtId)
+      return Boolean(andere?.afhankelijkVan.includes(opdrachtId) && eind > gepland.start)
+    })
+    throw new Planningsfout(
+      'opdracht ' + (afhankelijk?.opdrachtId ?? opdrachtId) + ' begint voor afhankelijkheid ' + opdrachtId,
+    )
   }
   const volgende = kopieerToestand(toestand)
   volgende.planning = [
