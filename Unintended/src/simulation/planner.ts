@@ -788,6 +788,54 @@ export function valideerPlannerInvoer(waarde: unknown): PlannerInvoer {
     for (const specialistId of gepland.specialistIds) {
       if (!specialistIds.has(specialistId)) throw new Validatiefout('onbekende specialist ' + specialistId)
     }
+    const verwachteSpecialisten = [...opdracht.specialistIds].sort(vergelijkTekst)
+    const gegevenSpecialisten = [...gepland.specialistIds].sort(vergelijkTekst)
+    if (verwachteSpecialisten.join(',') !== gegevenSpecialisten.join(',')) {
+      throw new Validatiefout('bezetting planning ' + gepland.opdrachtId)
+    }
+    const duur = zoekActie(acties, opdracht.actieSoort).tijdkosten
+    if (gepland.eind - gepland.start !== duur) {
+      throw new Validatiefout('duur planning ' + gepland.opdrachtId)
+    }
+  }
+
+  for (let i = 0; i < planning.length; i++) {
+    const links = planning[i]
+    if (!links) continue
+    for (let j = i + 1; j < planning.length; j++) {
+      const rechts = planning[j]
+      if (!rechts) continue
+      const gedeeld = links.specialistIds.some(id => rechts.specialistIds.includes(id))
+      if (gedeeld && links.start < rechts.eind && rechts.start < links.eind) {
+        throw new Validatiefout('overlap planning ' + links.opdrachtId + ' ' + rechts.opdrachtId)
+      }
+    }
+  }
+
+  for (const gepland of planning) {
+    const opdracht = zoekOpdracht(opdrachten, gepland.opdrachtId)
+    for (const afhankelijk of opdracht.afhankelijkVan) {
+      const eerder = planning.find(item => item.opdrachtId === afhankelijk)
+      if (!eerder) {
+        throw new Validatiefout('afhankelijkheid planning ' + gepland.opdrachtId + ' ' + afhankelijk)
+      }
+      if (eerder.eind > gepland.start) {
+        throw new Validatiefout('volgorde planning ' + gepland.opdrachtId + ' ' + afhankelijk)
+      }
+    }
+    if (opdracht.reserveringId !== null) {
+      const reservering = reserveringen.find(item => item.id === opdracht.reserveringId)
+      if (!reservering) throw new Validatiefout('onbekende reservering ' + opdracht.reserveringId)
+      const regel = reservering.regels.find(
+        item => item.boekingVan <= huidigeTijd && huidigeTijd < item.boekingTot,
+      )
+      if (!regel) {
+        throw new Validatiefout('geen reserveringsregel voor boekingsmoment ' + huidigeTijd)
+      }
+      if (gepland.start < regel.gereserveerdVan || gepland.eind > regel.gereserveerdTot) {
+        throw new Validatiefout('gereserveerde periode planning ' + gepland.opdrachtId)
+      }
+    }
   }
 
   const cyclus = heeftCyclus(opdrachten)
@@ -951,6 +999,18 @@ function pastInBeschikbaarheid(
   return true
 }
 
+function gereserveerdePeriodeVoorOpdracht(
+  toestand: PlannerToestand,
+  opdracht: Opdracht | null,
+  boekingsmoment: number,
+): { van: number; tot: number } | null {
+  if (!opdracht || opdracht.reserveringId === null) return null
+  const reservering = toestand.reserveringen.find(item => item.id === opdracht.reserveringId)
+  if (!reservering) throw new Validatiefout('onbekende reservering ' + opdracht.reserveringId)
+  const regel = regelVoorBoeking(reservering, boekingsmoment)
+  return { van: regel.gereserveerdVan, tot: regel.gereserveerdTot }
+}
+
 function eersteVrijeStart(
   toestand: PlannerToestand,
   specialistIds: string[],
@@ -961,13 +1021,16 @@ function eersteVrijeStart(
   boekingsmoment: number,
 ): number | null {
   if (duur === 0) return vroegste
+  const venster = gereserveerdePeriodeVoorOpdracht(toestand, eigenOpdracht, boekingsmoment)
   let start = vroegste
+  if (venster && start < venster.van) start = venster.van
   for (const specialistId of specialistIds) {
     const specialist = zoekSpecialist(toestand.specialisten, specialistId)
     if (start < specialist.beschikbaarVan) start = specialist.beschikbaarVan
   }
   for (let poging = 0; poging < 10000; poging++) {
     const eind = start + duur
+    if (venster && (start < venster.van || eind > venster.tot)) return null
     if (!pastInBeschikbaarheid(toestand, specialistIds, start, eind)) {
       let volgende = start + 1
       for (const specialistId of specialistIds) {
@@ -1335,7 +1398,9 @@ export function berekenVooruitblik(waarde: unknown): VooruitblikUitkomst {
     onzekereLevertijden: sorteerLevertijden(toestand.onzekereLevertijden),
     laatsteRouteWeggevallen,
     teLateStap,
-    keuzes: laatsteRouteWeggevallen ? ['stoppen', 'terugkeren'] : [],
+    keuzes: laatsteRouteWeggevallen
+      ? (toestand.herstartpunten.length ? ['stoppen', 'terugkeren'] : ['stoppen'])
+      : [],
   }
 }
 
@@ -1383,6 +1448,10 @@ export function planWerkIn(
   const duur = duurVan(toestand, opdracht)
   if (duur <= 0) throw new Planningsfout('tijdkosten van opdracht ' + opdrachtId + ' zijn niet positief')
   const eind = start + duur
+  const venster = gereserveerdePeriodeVoorOpdracht(toestand, opdracht, toestand.huidigeTijd)
+  if (venster && (start < venster.van || eind > venster.tot)) {
+    throw new Planningsfout('opdracht ' + opdrachtId + ' valt buiten de gereserveerde periode')
+  }
   const bezet = bezettingVrij(toestand, opdracht.specialistIds, start, eind, opdracht)
   if (bezet) throw new Planningsfout(bezet)
   const volgende = kopieerToestand(toestand)
@@ -1395,7 +1464,9 @@ export function planWerkIn(
       specialistIds: [...opdracht.specialistIds],
     },
   ].sort((a, b) => a.start - b.start || vergelijkTekst(a.opdrachtId, b.opdrachtId))
-  volgende.huidigeTijd = Math.max(volgende.huidigeTijd, eind)
+  if (start <= toestand.huidigeTijd) {
+    volgende.huidigeTijd = Math.max(volgende.huidigeTijd, eind)
+  }
   return {
     spelregelVersie: volgende.spelregelVersie,
     bewerking: 'planWerkIn',
