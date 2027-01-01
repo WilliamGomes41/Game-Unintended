@@ -255,7 +255,7 @@ test('AC4 rondt missie 2 alleen af bij voldoende bewijs', () => {
   const combinatie = beoordeelMissie2([combiA, combiB])
   expect(combinatie.onverwachteCombinatie).toBe(true)
   expect(combinatie.reproduceerbaar).toBe(true)
-  expect(combinatie.afgerond).toBe(true)
+  expect(combinatie.afgerond).toBe(false)
 
   const afwijkend: Proef = {
     ...combiB,
@@ -375,6 +375,65 @@ test('AC8 berekent alle 18 uitkomsten uit de regels', () => {
     cel.wereldId === 'profiel-traag' && cel.gesprekId === 'gesprek-laat' && cel.actie === 'geen')
   expect(trageCel?.in).toContain('VOORBEELD-NIEUW-B')
   expect(trageCel?.scherm).toBe('VOORBEELD-NIEUW-B')
+})
+
+test('AC1 twee mechanismen en herhaalde fouten zonder vergelijking ronden niet af', () => {
+  const fout1 = draai({ id: 'nieuw-ac1-a', wereldId: 'profiel-traag' })
+  const fout2 = draai({ id: 'nieuw-ac1-b', wereldId: 'profiel-traag', tijdstip: 12 })
+  expect(fout1.uitkomst.fout).toBe(true)
+  expect(fout2.uitkomst.fout).toBe(true)
+  expect(fout1.omstandigheden).toEqual(fout2.omstandigheden)
+
+  const oordeel = beoordeelMissie2([fout1, fout2])
+  expect(oordeel.herhaaldeFout).toBe(true)
+  expect(oordeel.onderscheidendeVergelijking).toBe(false)
+  expect(oordeel.onverwachteCombinatie).toBe(true)
+  expect(oordeel.reproduceerbaar).toBe(true)
+  expect(oordeel.afgerond).toBe(false)
+})
+
+test('AC2 rondt alleen af met een onderscheidende vergelijking van een instelling', () => {
+  function reeks(
+    wereldId: string,
+    vergelijking: Partial<ProefInvoer>,
+  ): ReturnType<typeof beoordeelMissie2> {
+    const fout1 = draai({ id: wereldId + '-fout-1', wereldId })
+    const fout2 = draai({ id: wereldId + '-fout-2', wereldId, tijdstip: 12 })
+    const andere = draai({ id: wereldId + '-vergelijk', wereldId, tijdstip: 13, ...vergelijking })
+    return beoordeelMissie2([fout1, fout2, andere])
+  }
+
+  const enkelStil = reeks('profiel-stil', { actie: 'opnieuw' })
+  expect(enkelStil.herhaaldeFout).toBe(true)
+  expect(enkelStil.onderscheidendeVergelijking).toBe(true)
+  expect(enkelStil.afgerond).toBe(true)
+
+  const enkelTraag = reeks('profiel-traag', { actie: 'opnieuw' })
+  expect(enkelTraag.herhaaldeFout).toBe(true)
+  expect(enkelTraag.onderscheidendeVergelijking).toBe(true)
+  expect(enkelTraag.afgerond).toBe(true)
+
+  const meerdereStil = reeks('profiel-stil', { gesprekId: 'gesprek-vroeg', actie: 'opnieuw' })
+  expect(meerdereStil.herhaaldeFout).toBe(true)
+  expect(meerdereStil.onbeslist).toBe(true)
+  expect(meerdereStil.onderscheidendeVergelijking).toBe(false)
+  expect(meerdereStil.afgerond).toBe(false)
+
+  const meerdereTraag = reeks('profiel-traag', { gesprekId: 'gesprek-vroeg', actie: 'opnieuw' })
+  expect(meerdereTraag.herhaaldeFout).toBe(true)
+  expect(meerdereTraag.onbeslist).toBe(true)
+  expect(meerdereTraag.onderscheidendeVergelijking).toBe(false)
+  expect(meerdereTraag.afgerond).toBe(false)
+
+  const gelijkStil = reeks('profiel-stil', { actie: 'verversen' })
+  expect(gelijkStil.herhaaldeFout).toBe(true)
+  expect(gelijkStil.onderscheidendeVergelijking).toBe(false)
+  expect(gelijkStil.afgerond).toBe(false)
+
+  const gelijkTraag = reeks('profiel-traag', { actie: 'verversen' })
+  expect(gelijkTraag.herhaaldeFout).toBe(true)
+  expect(gelijkTraag.onderscheidendeVergelijking).toBe(false)
+  expect(gelijkTraag.afgerond).toBe(false)
 })
 
 test('AC9 is deterministisch en onafhankelijk van de browser', () => {

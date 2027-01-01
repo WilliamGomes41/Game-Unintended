@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { beoordeelMissie2, voerProefUit, type Missie2Scenario } from '../src/simulation/missie2'
 import {
+  STANDAARD_TIJDSBUDGET,
   bouwGevallen,
   ligtOnderStreefwaarde,
   vergelijkGokkenMetOnderzoek,
@@ -377,6 +378,134 @@ test('AC6 is reproduceerbaar met een expliciete seed', () => {
 
   const bron = readFileSync(new URL('../src/simulation/simulatietest.ts', import.meta.url), 'utf8')
   expect(bron).not.toMatch(/Math\.random|Date\.now|new Date|localStorage|sessionStorage|fetch\(|document\.|window\.|from ['"]react/)
+})
+
+test('AC4 meet en rapporteert willekeurig spelen met standaardbudget 3', () => {
+  expect(STANDAARD_TIJDSBUDGET).toBe(3)
+
+  const standaard = voerSimulatietestUit({
+    scenario: voorbeeldScenario,
+    seed: SEED,
+    aantalRuns: 8,
+  })
+  expect(standaard.tijdsbudget).toBe(3)
+  expect(standaard.perStrategie.map(item => item.strategie)).toEqual([
+    'willekeurig',
+    'vaste-route',
+    'onderzoek',
+  ])
+  expect(standaard.perMechanisme.length).toBeGreaterThan(0)
+  expect(standaard.perMechanisme.some(item => item.strategie === 'willekeurig')).toBe(true)
+  expect(typeof standaard.willekeurigAandeel).toBe('number')
+
+  for (const score of standaard.perStrategie) {
+    expect(score.maxGebruikteZetten).toBeLessThanOrEqual(3)
+    expect(score.aandeelSucces).toBeGreaterThanOrEqual(0)
+    expect(score.aandeelSucces).toBeLessThanOrEqual(1)
+  }
+  for (const score of standaard.perMechanisme) {
+    expect(score.aandeelSucces).toBeGreaterThanOrEqual(0)
+    expect(score.aandeelSucces).toBeLessThanOrEqual(1)
+  }
+  for (const run of standaard.runs) {
+    expect(run.zetten.length).toBeLessThanOrEqual(3)
+    expect(run.proeven.length).toBe(run.zetten.length)
+  }
+
+  const anderBudget = voerSimulatietestUit({
+    scenario: voorbeeldScenario,
+    tijdsbudget: 5,
+    seed: SEED,
+    aantalRuns: 2,
+  })
+  expect(anderBudget.tijdsbudget).toBe(5)
+  for (const score of anderBudget.perStrategie) {
+    expect(score.maxGebruikteZetten).toBeLessThanOrEqual(5)
+  }
+  for (const run of anderBudget.runs) {
+    expect(run.zetten.length).toBeLessThanOrEqual(5)
+  }
+})
+
+test('AC5 meldt wanneer gokken even goed of beter scoort dan onderzoek', () => {
+  const beter = vergelijkGokkenMetOnderzoek(0.8, 0.2)
+  expect(beter.evenGoed).toBe(false)
+  expect(beter.melding).toMatch(/beter/)
+  expect(beter.melding).toMatch(/onderzocht/)
+  expect(beter.melding).toMatch(/demo/)
+
+  const gelijk = vergelijkGokkenMetOnderzoek(0.4, 0.4)
+  expect(gelijk.evenGoed).toBe(true)
+  expect(gelijk.melding).toMatch(/even goed/)
+  expect(gelijk.melding).toMatch(/onderzocht/)
+  expect(gelijk.melding).toMatch(/demo/)
+
+  const onderzoekBeter = vergelijkGokkenMetOnderzoek(0.1, 0.9)
+  expect(onderzoekBeter.evenGoed).toBe(false)
+  expect(onderzoekBeter.melding).toBeNull()
+
+  const rapport = voerSimulatietestUit({
+    scenario: voorbeeldScenario,
+    seed: SEED,
+    aantalRuns: AANTAL_RUNS,
+  })
+  const vergelijking = vergelijkGokkenMetOnderzoek(
+    rapport.willekeurigAandeel,
+    rapport.onderzoekAandeel,
+  )
+  expect(rapport.melding).toBe(vergelijking.melding)
+  if (rapport.willekeurigAandeel >= rapport.onderzoekAandeel) {
+    expect(rapport.melding).toMatch(/onderzocht/)
+    expect(rapport.melding).toMatch(/demo/)
+  } else {
+    expect(rapport.melding).toBeNull()
+  }
+})
+
+test('AC6 blijft deterministisch na de strengere oplossingsregel', () => {
+  const fout1 = proef(
+    voorbeeldScenario,
+    'voorbeeld-wereld-traag',
+    'voorbeeld-gesprek-laat',
+    'geen',
+    'voorbeeld-rooster-wissel',
+    'ac6-fout-1',
+  )
+  const fout2 = proef(
+    voorbeeldScenario,
+    'voorbeeld-wereld-traag',
+    'voorbeeld-gesprek-laat',
+    'geen',
+    'voorbeeld-rooster-wissel',
+    'ac6-fout-2',
+  )
+  const vergelijking = proef(
+    voorbeeldScenario,
+    'voorbeeld-wereld-traag',
+    'voorbeeld-gesprek-laat',
+    'opnieuw',
+    'voorbeeld-rooster-wissel',
+    'ac6-vergelijk',
+  )
+  const eersteOordeel = beoordeelMissie2([fout1, fout2, vergelijking])
+  const tweedeOordeel = beoordeelMissie2([fout1, fout2, vergelijking])
+  expect(tweedeOordeel).toEqual(eersteOordeel)
+
+  const invoer = {
+    scenario: voorbeeldScenario,
+    seed: 21,
+    aantalRuns: 5,
+  }
+  const eerste = voerSimulatietestUit(invoer)
+  const tweede = voerSimulatietestUit(invoer)
+  expect(tweede).toEqual(eerste)
+  expect(eerste.tijdsbudget).toBe(STANDAARD_TIJDSBUDGET)
+
+  const bronMissie = readFileSync(new URL('../src/simulation/missie2.ts', import.meta.url), 'utf8')
+  const bronSimulatie = readFileSync(new URL('../src/simulation/simulatietest.ts', import.meta.url), 'utf8')
+  const verboden = /Math\.random|Date\.now|new Date|localStorage|sessionStorage|fetch\(|document\.|window\.|from ['"]react/
+  expect(bronMissie).not.toMatch(verboden)
+  expect(bronSimulatie).not.toMatch(verboden)
 })
 
 test('AC7 voorbeeldscenario blijft fictief en invoergebonden', () => {
