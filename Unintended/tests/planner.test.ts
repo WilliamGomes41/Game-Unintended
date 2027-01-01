@@ -1834,14 +1834,6 @@ test('haalbare vooruitblikroutes zijn stap voor stap in te plannen', () => {
     const route = blik.routes.find(item => item.routeId === 'TEST-route-eigenschap')
     if (!route?.haalbaar) continue
 
-    const nodig = new Set(route.gebruikteAfhankelijkheden.map(item => item.opdrachtId))
-    const buitenRouteMist = toestandNu.planning.some(gepland => {
-      if (nodig.has(gepland.opdrachtId)) return false
-      const opdracht = toestandNu.opdrachten.find(item => item.id === gepland.opdrachtId)
-      return Boolean(opdracht?.afhankelijkVan.some(id => !toestandNu.planning.some(item => item.opdrachtId === id)))
-    })
-    if (buitenRouteMist) continue
-
     const tePlannen = route.stappen
       .filter(stap => stap.soort === 'opdracht')
       .filter(stap => !toestandNu.planning.some(item => item.opdrachtId === stap.id))
