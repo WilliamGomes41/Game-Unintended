@@ -1586,6 +1586,65 @@ test('Klokregel AC4 herstel reviewfouten PR 18', () => {
   })).planning[0]?.boekingsmoment).toBe(8)
 })
 
+test('vooruitblik houdt huidige reserveringsregel naast eerdere boeking', () => {
+  const start = maakPlannerToestand(basisInvoer({
+    huidigeTijd: 10,
+    planningshorizon: { begin: 0, eind: 80 },
+    reserveringen: [klokregelReservering()],
+    acties: [
+      ...basisInvoer().acties,
+      { soort: 'TEST-lang', tijdkosten: 20, bezetting: 1 },
+    ],
+    opdrachten: [
+      {
+        id: 'TEST-opdracht-a',
+        actieSoort: 'TEST-werk',
+        specialistIds: ['TEST-specialist-1'],
+        afhankelijkVan: [],
+        reserveringId: 'TEST-reservering-1',
+      },
+      {
+        id: 'TEST-opdracht-lang',
+        actieSoort: 'TEST-lang',
+        specialistIds: ['TEST-specialist-1'],
+        afhankelijkVan: ['TEST-opdracht-a'],
+        reserveringId: null,
+      },
+    ],
+    routes: [{
+      id: 'TEST-route-vertraging',
+      soort: 'definitief',
+      opdrachtIds: ['TEST-opdracht-a', 'TEST-opdracht-lang'],
+      zelfstandigeVolledigeDienstcyclus: false,
+    }],
+    verplichteTestperiode: { duur: 0, afhankelijkVan: [], specialistIds: [] },
+  }))
+  const geboekt = planWerkIn(start, 'TEST-opdracht-a', 30)
+  expect(geboekt.toestand.planning[0]?.boekingsmoment).toBe(10)
+  expect(geboekt.toestand.planning[0]?.start).toBe(30)
+  expect(geboekt.toestand.planning[0]?.eind).toBe(35)
+  const naUitvoeren = voerPlanningUit(geboekt.toestand)
+  expect(naUitvoeren.toestand.huidigeTijd).toBe(35)
+
+  const blik = berekenVooruitblik(naUitvoeren.toestand)
+  const route = blik.routes.find(item => item.routeId === 'TEST-route-vertraging')
+  const lang = route?.stappen.find(stap => stap.id === 'TEST-opdracht-lang')
+  expect(lang?.start).toBe(58)
+  expect(lang?.eind).toBe(78)
+  expect(route?.gebruikteReserveringen.some(item =>
+    item.reserveringId === 'TEST-reservering-1'
+    && item.boekingsmoment === 10
+    && item.gereserveerdVan === 30
+    && item.gereserveerdTot === 36,
+  )).toBe(true)
+  expect(route?.gebruikteReserveringen.some(item =>
+    item.reserveringId === 'TEST-reservering-1'
+    && item.boekingsmoment === 35
+    && item.gereserveerdVan === 50
+    && item.gereserveerdTot === 58,
+  )).toBe(true)
+})
+
 test('Klokregel AC5 controle en harde regels', () => {
   const start = toestand({ huidigeTijd: 10 })
   const gepland = planWerkIn(start, 'TEST-opdracht-a', 10)

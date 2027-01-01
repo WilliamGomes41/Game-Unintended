@@ -1393,9 +1393,14 @@ function gebruikteReserveringenVoorRoute(
       gereserveerdTot: regel.gereserveerdTot,
     })
   }
-  const gebruikteIds = new Set(gebruikt.map(item => item.reserveringId))
   for (const item of actieveReserveringen(toestand, toestand.huidigeTijd)) {
-    if (gebruikteIds.has(item.reserveringId)) continue
+    const alVermeld = gebruikt.some(bestaand =>
+      bestaand.reserveringId === item.reserveringId
+      && bestaand.boekingsmoment === toestand.huidigeTijd
+      && bestaand.gereserveerdVan === item.gereserveerdVan
+      && bestaand.gereserveerdTot === item.gereserveerdTot,
+    )
+    if (alVermeld) continue
     gebruikt.push({
       reserveringId: item.reserveringId,
       boekingsmoment: toestand.huidigeTijd,
