@@ -780,6 +780,7 @@ test('meegegeven planning wordt gevalideerd zonder stille correctie', () => {
       start: 10,
       eind: 15,
       specialistIds: ['TEST-specialist-1'],
+      boekingsmoment: 10,
     }],
   })
   expect(valideerPlannerInvoer(geldig).planning[0]?.eind).toBe(15)
@@ -790,6 +791,7 @@ test('meegegeven planning wordt gevalideerd zonder stille correctie', () => {
       start: 10,
       eind: 12,
       specialistIds: ['TEST-specialist-1'],
+      boekingsmoment: 10,
     }],
   }))).toThrow(/duur/)
 
@@ -810,12 +812,14 @@ test('meegegeven planning wordt gevalideerd zonder stille correctie', () => {
         start: 10,
         eind: 15,
         specialistIds: ['TEST-specialist-1'],
+        boekingsmoment: 10,
       },
       {
         opdrachtId: 'TEST-opdracht-d',
         start: 12,
         eind: 14,
         specialistIds: ['TEST-specialist-1'],
+        boekingsmoment: 10,
       },
     ],
   }))).toThrow(/overlap/)
@@ -827,6 +831,7 @@ test('meegegeven planning wordt gevalideerd zonder stille correctie', () => {
         start: 10,
         eind: 12,
         specialistIds: ['TEST-specialist-1'],
+        boekingsmoment: 10,
       },
     ],
   }))).toThrow(/afhankelijkheid/)
@@ -838,12 +843,14 @@ test('meegegeven planning wordt gevalideerd zonder stille correctie', () => {
         start: 12,
         eind: 17,
         specialistIds: ['TEST-specialist-1'],
+        boekingsmoment: 10,
       },
       {
         opdrachtId: 'TEST-opdracht-b',
         start: 10,
         eind: 12,
         specialistIds: ['TEST-specialist-1'],
+        boekingsmoment: 10,
       },
     ],
   }))).toThrow(/afhankelijkheid|volgorde/)
@@ -948,4 +955,149 @@ test('herstartpunt kopieert afspraken in plaats van ze te delen', () => {
   punt.afspraken[0].tekst = 'TEST-mutatie-herstart'
   expect(start.afspraken[0].tekst).toBe('TEST-mutatie-start')
   expect(bewaard.toestand.afspraken[0].tekst).toBe('TEST-mutatie-toestand')
+})
+
+test('bestaande reserveringsboeking blijft geldig nadat de klok de grens passeert', () => {
+  const reservering = {
+    id: 'TEST-reservering-1',
+    specialistId: 'TEST-specialist-1',
+    regels: [
+      { boekingVan: 0, boekingTot: 20, gereserveerdVan: 30, gereserveerdTot: 36 },
+      { boekingVan: 20, boekingTot: 80, gereserveerdVan: 50, gereserveerdTot: 58 },
+    ],
+  }
+  const start = toestand({
+    huidigeTijd: 10,
+    reserveringen: [reservering],
+    acties: [
+      ...basisInvoer().acties,
+      { soort: 'TEST-onderzoek', tijdkosten: 12, bezetting: 1 },
+    ],
+    opdrachten: basisInvoer().opdrachten.map(item =>
+      item.id === 'TEST-opdracht-a' ? { ...item, reserveringId: 'TEST-reservering-1' } : item,
+    ),
+  })
+  const geboekt = planWerkIn(start, 'TEST-opdracht-a', 30)
+  expect(geboekt.toestand.planning[0]?.boekingsmoment).toBe(10)
+  const naActie = bevestigActie(geboekt.toestand, 'TEST-onderzoek', ['TEST-specialist-2'])
+  expect(naActie.toestand.huidigeTijd).toBe(22)
+  expect(() => bekijkSporen(naActie.toestand)).not.toThrow()
+  expect(() => berekenVooruitblik(naActie.toestand)).not.toThrow()
+  expect(() => controleerEindtoestand(naActie.toestand)).not.toThrow()
+  expect(() => stopPlanning(naActie.toestand)).not.toThrow()
+  const bewaard = bewaarHerstartpunt(naActie.toestand, 2, true)
+  expect(() => keerTerugNaarHerstartpunt(bewaard.toestand)).not.toThrow()
+  expect(berekenVooruitblik(naActie.toestand).spelregelVersie).toBe(SPELREGELVERSIE)
+})
+
+test('vooruitblik meldt dat de eerste reserveringsperiode te laat is na eigen werk', () => {
+  const reservering = {
+    id: 'TEST-reservering-1',
+    specialistId: 'TEST-specialist-1',
+    regels: [
+      { boekingVan: 0, boekingTot: 20, gereserveerdVan: 30, gereserveerdTot: 36 },
+      { boekingVan: 20, boekingTot: 80, gereserveerdVan: 50, gereserveerdTot: 58 },
+    ],
+  }
+  const start = toestand({
+    huidigeTijd: 10,
+    planningshorizon: { begin: 0, eind: 80 },
+    reserveringen: [reservering],
+    acties: [
+      ...basisInvoer().acties,
+      { soort: 'TEST-onderzoek', tijdkosten: 12, bezetting: 1 },
+    ],
+    opdrachten: [
+      {
+        id: 'TEST-onderzoek',
+        actieSoort: 'TEST-onderzoek',
+        specialistIds: ['TEST-specialist-2'],
+        afhankelijkVan: [],
+        reserveringId: null,
+      },
+      {
+        id: 'TEST-aanpassing',
+        actieSoort: 'TEST-werk',
+        specialistIds: ['TEST-specialist-1'],
+        afhankelijkVan: ['TEST-onderzoek'],
+        reserveringId: 'TEST-reservering-1',
+      },
+    ],
+    routes: [{
+      id: 'TEST-route-reservering',
+      soort: 'definitief',
+      opdrachtIds: ['TEST-onderzoek', 'TEST-aanpassing'],
+      zelfstandigeVolledigeDienstcyclus: false,
+    }],
+    verplichteTestperiode: { duur: 0, afhankelijkVan: [], specialistIds: [] },
+  })
+  const blik = berekenVooruitblik(start)
+  const route = blik.routes[0]
+  const aanpassing = route?.stappen.find(stap => stap.id === 'TEST-aanpassing')
+  expect(aanpassing?.start).not.toBe(30)
+  expect(route?.reserveringTeLaatVoorEerstePeriode).toBe(true)
+  expect(aanpassing?.start).toBe(50)
+
+  const onderzoek = planWerkIn(start, 'TEST-onderzoek', 10)
+  expect(onderzoek.toestand.huidigeTijd).toBe(22)
+  expect(() => planWerkIn(onderzoek.toestand, 'TEST-aanpassing', 30)).toThrow(/gereserveerde periode/)
+})
+
+test('vooruitblik houdt het einde van de gereserveerde periode aan', () => {
+  const start = toestand({
+    huidigeTijd: 10,
+    reserveringen: [{
+      id: 'TEST-reservering-1',
+      specialistId: 'TEST-specialist-1',
+      regels: [
+        { boekingVan: 0, boekingTot: 20, gereserveerdVan: 30, gereserveerdTot: 34 },
+        { boekingVan: 20, boekingTot: 80, gereserveerdVan: 50, gereserveerdTot: 58 },
+      ],
+    }],
+    opdrachten: basisInvoer().opdrachten.map(item =>
+      item.id === 'TEST-opdracht-a' ? { ...item, reserveringId: 'TEST-reservering-1' } : item,
+    ),
+  })
+  const blik = berekenVooruitblik(start)
+  const stap = blik.routes
+    .find(route => route.routeId === 'TEST-route-definitief')
+    ?.stappen.find(item => item.id === 'TEST-opdracht-a')
+  expect(stap).toBeUndefined()
+  expect(blik.routes.find(route => route.routeId === 'TEST-route-definitief')?.haalbaar).toBe(false)
+})
+
+test('meegegeven planning buiten de reservering wordt geweigerd', () => {
+  expect(() => valideerPlannerInvoer(basisInvoer({
+    huidigeTijd: 10,
+    reserveringen: [{
+      id: 'TEST-reservering-1',
+      specialistId: 'TEST-specialist-1',
+      regels: [
+        { boekingVan: 0, boekingTot: 20, gereserveerdVan: 30, gereserveerdTot: 36 },
+        { boekingVan: 20, boekingTot: 80, gereserveerdVan: 50, gereserveerdTot: 58 },
+      ],
+    }],
+    opdrachten: basisInvoer().opdrachten.map(item =>
+      item.id === 'TEST-opdracht-a' ? { ...item, reserveringId: 'TEST-reservering-1' } : item,
+    ),
+    planning: [{
+      opdrachtId: 'TEST-opdracht-a',
+      start: 10,
+      eind: 15,
+      specialistIds: ['TEST-specialist-1'],
+      boekingsmoment: 10,
+    }],
+  }))).toThrow(/gereserveerde periode/)
+})
+
+test('meegegeven planning eist de juiste specialist', () => {
+  expect(() => valideerPlannerInvoer(basisInvoer({
+    planning: [{
+      opdrachtId: 'TEST-opdracht-a',
+      start: 10,
+      eind: 15,
+      specialistIds: ['TEST-specialist-2'],
+      boekingsmoment: 10,
+    }],
+  }))).toThrow(/bezetting planning/)
 })

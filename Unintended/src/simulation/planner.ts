@@ -105,6 +105,7 @@ export type GeplandeOpdracht = {
   start: number
   eind: number
   specialistIds: string[]
+  boekingsmoment: number
 }
 
 export type BevestigdeActie = {
@@ -187,6 +188,7 @@ export type RouteVooruitblik = {
     gereserveerdVan: number
     gereserveerdTot: number
   }[]
+  reserveringTeLaatVoorEerstePeriode: boolean
   teLateStap: TeLateStap | null
 }
 
@@ -387,6 +389,7 @@ function kopieerPlanning(item: GeplandeOpdracht): GeplandeOpdracht {
     start: item.start,
     eind: item.eind,
     specialistIds: [...item.specialistIds],
+    boekingsmoment: item.boekingsmoment,
   }
 }
 
@@ -593,6 +596,7 @@ function leesPlanning(waarde: unknown, pad: string): GeplandeOpdracht {
     start,
     eind,
     specialistIds: eisTekstLijst(eisAanwezig(bron, 'specialistIds', pad), pad + '.specialistIds'),
+    boekingsmoment: eisGeheel(eisAanwezig(bron, 'boekingsmoment', pad), pad + '.boekingsmoment'),
   }
 }
 
@@ -824,17 +828,14 @@ export function valideerPlannerInvoer(waarde: unknown): PlannerInvoer {
       }
     }
     if (opdracht.reserveringId !== null) {
-      const reservering = reserveringen.find(item => item.id === opdracht.reserveringId)
-      if (!reservering) throw new Validatiefout('onbekende reservering ' + opdracht.reserveringId)
-      const regel = reservering.regels.find(
-        item => item.boekingVan <= huidigeTijd && huidigeTijd < item.boekingTot,
+      toetsGereserveerdePeriode(
+        reserveringen,
+        opdracht,
+        gepland.start,
+        gepland.eind,
+        gepland.boekingsmoment,
+        'planning ' + gepland.opdrachtId,
       )
-      if (!regel) {
-        throw new Validatiefout('geen reserveringsregel voor boekingsmoment ' + huidigeTijd)
-      }
-      if (gepland.start < regel.gereserveerdVan || gepland.eind > regel.gereserveerdTot) {
-        throw new Validatiefout('gereserveerde periode planning ' + gepland.opdrachtId)
-      }
     }
   }
 
@@ -999,6 +1000,28 @@ function pastInBeschikbaarheid(
   return true
 }
 
+function toetsGereserveerdePeriode(
+  reserveringen: Reservering[],
+  opdracht: Opdracht,
+  start: number,
+  eind: number,
+  boekingsmoment: number,
+  onderdeel: string,
+): void {
+  if (opdracht.reserveringId === null) return
+  const reservering = reserveringen.find(item => item.id === opdracht.reserveringId)
+  if (!reservering) throw new Validatiefout('onbekende reservering ' + opdracht.reserveringId)
+  const regel = reservering.regels.find(
+    item => item.boekingVan <= boekingsmoment && boekingsmoment < item.boekingTot,
+  )
+  if (!regel) {
+    throw new Validatiefout('geen reserveringsregel voor boekingsmoment ' + boekingsmoment)
+  }
+  if (start < regel.gereserveerdVan || eind > regel.gereserveerdTot) {
+    throw new Validatiefout('gereserveerde periode ' + onderdeel)
+  }
+}
+
 function gereserveerdePeriodeVoorOpdracht(
   toestand: PlannerToestand,
   opdracht: Opdracht | null,
@@ -1146,26 +1169,35 @@ function planTestperiode(
   return { stappen: volgende, teLateStap: null }
 }
 
+function volgendeKlok(klok: number, start: number, eind: number): number {
+  if (start <= klok) return Math.max(klok, eind)
+  return klok
+}
+
 function zoekVroegstePlanning(
   toestand: PlannerToestand,
   nodig: Set<string>,
   begin: GeplandeStap[],
   boekingsmoment: number,
-): { stappen: GeplandeStap[]; teLateStap: TeLateStap | null } {
+): { stappen: GeplandeStap[]; teLateStap: TeLateStap | null; reserveringTeLaatVoorEerstePeriode: boolean } {
   const resterend = [...nodig]
     .filter(id => !begin.some(stap => stap.soort === 'opdracht' && stap.id === id))
     .sort(vergelijkTekst)
   let beste: GeplandeStap[] | null = null
   let laatsteFout: TeLateStap | null = null
+  let besteTeLaat = false
 
-  const zoek = (stappen: GeplandeStap[], open: string[]) => {
+  const zoek = (stappen: GeplandeStap[], open: string[], klok: number, teLaat: boolean) => {
     if (!open.length) {
-      const metTest = planTestperiode(toestand, stappen, boekingsmoment)
+      const metTest = planTestperiode(toestand, stappen, klok)
       if (metTest.teLateStap) {
         laatsteFout = metTest.teLateStap
         return
       }
-      if (beterSchema(metTest.stappen, beste)) beste = metTest.stappen
+      if (beterSchema(metTest.stappen, beste)) {
+        beste = metTest.stappen
+        besteTeLaat = teLaat
+      }
       return
     }
     const klaar = open.filter(id =>
@@ -1213,9 +1245,10 @@ function zoekVroegstePlanning(
         vroegste,
         stappen,
         opdracht,
-        boekingsmoment,
+        klok,
       )
       if (start === null) {
+        const eersteVenster = gereserveerdePeriodeVoorOpdracht(toestand, opdracht, boekingsmoment)
         laatsteFout = {
           soort: 'opdracht',
           id: opdracht.id,
@@ -1223,10 +1256,18 @@ function zoekVroegstePlanning(
           horizonEind: toestand.planningshorizon.eind,
           gegevens: [
             'geen vrij venster voor bezetting ' + [...opdracht.specialistIds].sort(vergelijkTekst).join(','),
+            eersteVenster
+              ? 'te laat voor de eerste reserveringsperiode ' + String(eersteVenster.van)
+              : 'geen vrij venster',
           ],
         }
         continue
       }
+      const eersteVenster = gereserveerdePeriodeVoorOpdracht(toestand, opdracht, boekingsmoment)
+      const huidigVenster = gereserveerdePeriodeVoorOpdracht(toestand, opdracht, klok)
+      const misteEerste = Boolean(
+        eersteVenster && huidigVenster && eersteVenster.van !== huidigVenster.van,
+      )
       zoek(
         [
           ...stappen,
@@ -1240,21 +1281,31 @@ function zoekVroegstePlanning(
           },
         ],
         open.filter(item => item !== id),
+        volgendeKlok(klok, start, start + duur),
+        teLaat || misteEerste,
       )
     }
   }
 
-  zoek(begin, resterend)
-  if (beste) return { stappen: beste, teLateStap: null }
+  let startKlok = boekingsmoment
+  for (const stap of begin) {
+    startKlok = volgendeKlok(startKlok, stap.start, stap.eind)
+  }
+  zoek(begin, resterend, startKlok, false)
+  if (beste) return { stappen: beste, teLateStap: null, reserveringTeLaatVoorEerstePeriode: besteTeLaat }
+  const fout: TeLateStap = laatsteFout ?? {
+    soort: 'route',
+    id: 'route',
+    vroegsteEind: null,
+    horizonEind: toestand.planningshorizon.eind,
+    gegevens: ['geen haalbare volgorde'],
+  }
   return {
     stappen: begin,
-    teLateStap: laatsteFout ?? {
-      soort: 'route',
-      id: 'route',
-      vroegsteEind: null,
-      horizonEind: toestand.planningshorizon.eind,
-      gegevens: ['geen haalbare volgorde'],
-    },
+    teLateStap: fout,
+    reserveringTeLaatVoorEerstePeriode: fout.gegevens.some(
+      item => item.includes('te laat voor de eerste reserveringsperiode'),
+    ),
   }
 }
 
@@ -1286,6 +1337,7 @@ function planRoute(
   const gezocht = zoekVroegstePlanning(toestand, nodig, begin, boekingsmoment)
   const stappen = gezocht.stappen
   let teLateStap = gezocht.teLateStap
+  const reserveringTeLaatVoorEerstePeriode = gezocht.reserveringTeLaatVoorEerstePeriode
 
   const einddata = stappen.map(stap => stap.eind)
   const vroegsteEinddatum = teLateStap || !einddata.length ? null : Math.max(...einddata)
@@ -1336,6 +1388,7 @@ function planRoute(
       gereserveerdVan: item.gereserveerdVan,
       gereserveerdTot: item.gereserveerdTot,
     })),
+    reserveringTeLaatVoorEerstePeriode,
     teLateStap,
   }
 }
@@ -1448,9 +1501,18 @@ export function planWerkIn(
   const duur = duurVan(toestand, opdracht)
   if (duur <= 0) throw new Planningsfout('tijdkosten van opdracht ' + opdrachtId + ' zijn niet positief')
   const eind = start + duur
-  const venster = gereserveerdePeriodeVoorOpdracht(toestand, opdracht, toestand.huidigeTijd)
-  if (venster && (start < venster.van || eind > venster.tot)) {
-    throw new Planningsfout('opdracht ' + opdrachtId + ' valt buiten de gereserveerde periode')
+  try {
+    toetsGereserveerdePeriode(
+      toestand.reserveringen,
+      opdracht,
+      start,
+      eind,
+      toestand.huidigeTijd,
+      'opdracht ' + opdrachtId,
+    )
+  } catch (fout) {
+    if (fout instanceof Validatiefout) throw new Planningsfout(fout.onderdeel)
+    throw fout
   }
   const bezet = bezettingVrij(toestand, opdracht.specialistIds, start, eind, opdracht)
   if (bezet) throw new Planningsfout(bezet)
@@ -1462,6 +1524,7 @@ export function planWerkIn(
       start,
       eind,
       specialistIds: [...opdracht.specialistIds],
+      boekingsmoment: toestand.huidigeTijd,
     },
   ].sort((a, b) => a.start - b.start || vergelijkTekst(a.opdrachtId, b.opdrachtId))
   if (start <= toestand.huidigeTijd) {
