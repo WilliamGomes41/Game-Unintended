@@ -636,6 +636,68 @@ test('AC13 synthetische tests en controle door reviewer', () => {
   expect(berekenVooruitblik(toestand()).spelregelVersie).toBe(SPELREGELVERSIE)
 })
 
+test('vroegste einddatum kiest een betere volgorde dan alfabetische inzet', () => {
+  const blik = berekenVooruitblik(toestand({
+    huidigeTijd: 0,
+    planningshorizon: { begin: 0, eind: 12 },
+    acties: [
+      { soort: 'TEST-lang', tijdkosten: 5, bezetting: 1 },
+      { soort: 'TEST-kort', tijdkosten: 2, bezetting: 1 },
+      { soort: 'TEST-keten', tijdkosten: 10, bezetting: 1 },
+    ],
+    opdrachten: [
+      {
+        id: 'TEST-a',
+        actieSoort: 'TEST-lang',
+        specialistIds: ['TEST-specialist-1'],
+        afhankelijkVan: [],
+        reserveringId: null,
+      },
+      {
+        id: 'TEST-b',
+        actieSoort: 'TEST-kort',
+        specialistIds: ['TEST-specialist-1'],
+        afhankelijkVan: [],
+        reserveringId: null,
+      },
+      {
+        id: 'TEST-c',
+        actieSoort: 'TEST-keten',
+        specialistIds: ['TEST-specialist-2'],
+        afhankelijkVan: ['TEST-b'],
+        reserveringId: null,
+      },
+    ],
+    routes: [{
+      id: 'TEST-route-volgorde',
+      soort: 'definitief',
+      opdrachtIds: ['TEST-a', 'TEST-b', 'TEST-c'],
+      zelfstandigeVolledigeDienstcyclus: false,
+    }],
+    verplichteTestperiode: { duur: 0, afhankelijkVan: [], specialistIds: [] },
+  }))
+  expect(blik.vroegsteEinddatum).toBe(12)
+  expect(blik.laatsteRouteWeggevallen).toBe(false)
+  expect(blik.routes[0]?.stappen.find(stap => stap.id === 'TEST-b')?.start).toBe(0)
+  expect(blik.routes[0]?.stappen.find(stap => stap.id === 'TEST-c')?.start).toBe(2)
+})
+
+test('bevestigde actie houdt bezetting vast en weigert dubbele specialisten', () => {
+  const start = toestand({
+    huidigeTijd: 0,
+    acties: [
+      ...basisInvoer().acties,
+      { soort: 'TEST-twee', tijdkosten: 5, bezetting: 2 },
+    ],
+  })
+  expect(() => bevestigActie(start, 'TEST-twee', ['TEST-specialist-1', 'TEST-specialist-1']))
+    .toThrow(/dubbele id/)
+  const bevestigd = bevestigActie(start, 'TEST-bevestig', ['TEST-specialist-1'])
+  expect(bevestigd.toestand.bevestigdeActies).toHaveLength(1)
+  expect(bevestigd.toestand.huidigeTijd).toBe(3)
+  expect(() => planWerkIn(bevestigd.toestand, 'TEST-opdracht-a', 0)).toThrow(/al bezet/)
+})
+
 test('tijdgrenzen: half-open perioden, gelijke einddatums en lege planning', () => {
   const start = toestand({ planning: [] })
   expect(start.planning).toEqual([])
