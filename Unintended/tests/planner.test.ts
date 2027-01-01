@@ -1265,28 +1265,20 @@ test('Klokregel AC3 reserveringen en vooruitblik', () => {
   expect(uitgevoerdB1.toestand.planning.find(item => item.opdrachtId === 'TEST-aanpassing')?.boekingsmoment).toBe(10)
   expect(uitgevoerdB1.toestand.planning.find(item => item.opdrachtId === 'TEST-aanpassing')?.start).toBe(30)
 
-  const tweedeStart = maakPlannerToestand(klokregelReserveringInvoer({
-    opdrachten: [
-      ...klokregelReserveringInvoer().opdrachten,
-      {
-        id: 'TEST-opdracht-c',
-        actieSoort: 'TEST-kort',
-        specialistIds: ['TEST-specialist-2'],
-        afhankelijkVan: [],
-        reserveringId: null,
-      },
-    ],
-  }))
-  const anderWerkEerst = planWerkIn(tweedeStart, 'TEST-opdracht-c', 40)
-  expect(anderWerkEerst.toestand.huidigeTijd).toBe(10)
-  const onderzoekNaAnderWerk = planWerkIn(anderWerkEerst.toestand, 'TEST-onderzoek', 10)
-  const gereserveerdNaAnderWerk = planWerkIn(onderzoekNaAnderWerk.toestand, 'TEST-aanpassing', 30)
-  expect(gereserveerdNaAnderWerk.toestand.planning.find(item => item.opdrachtId === 'TEST-aanpassing')?.boekingsmoment).toBe(10)
-  expect(gereserveerdNaAnderWerk.toestand.planning.find(item => item.opdrachtId === 'TEST-aanpassing')?.start).toBe(30)
-  const uitgevoerdB2 = voerPlanningUit(gereserveerdNaAnderWerk.toestand)
+  const tweedeStart = maakPlannerToestand(klokregelReserveringInvoer())
+  const aanpassingEerst = planWerkIn(tweedeStart, 'TEST-aanpassing', 30)
+  expect(aanpassingEerst.toestand.huidigeTijd).toBe(10)
+  expect(aanpassingEerst.toestand.planning.find(item => item.opdrachtId === 'TEST-aanpassing')?.boekingsmoment).toBe(10)
+  expect(aanpassingEerst.toestand.planning.find(item => item.opdrachtId === 'TEST-aanpassing')?.start).toBe(30)
+  expect(() => voerPlanningUit(aanpassingEerst.toestand)).toThrow(/afhankelijkheid|TEST-onderzoek/)
+  const onderzoekNaAanpassing = planWerkIn(aanpassingEerst.toestand, 'TEST-onderzoek', 10)
+  expect(onderzoekNaAanpassing.toestand.huidigeTijd).toBe(10)
+  const uitgevoerdB2 = voerPlanningUit(onderzoekNaAanpassing.toestand)
   expect(uitgevoerdB2.toestand.planning.find(item => item.opdrachtId === 'TEST-aanpassing')?.boekingsmoment).toBe(10)
   expect(uitgevoerdB2.toestand.planning.find(item => item.opdrachtId === 'TEST-aanpassing')?.start).toBe(30)
-  expect(uitgevoerdB2.toestand.huidigeTijd).toBe(42)
+  expect(uitgevoerdB2.toestand.planning.find(item => item.opdrachtId === 'TEST-onderzoek')?.eind).toBe(22)
+  expect(uitgevoerdB2.toestand.huidigeTijd).toBe(uitgevoerdB1.toestand.huidigeTijd)
+  expect(uitgevoerdB2.toestand.planning).toEqual(uitgevoerdB1.toestand.planning)
 
   const alleenOnderzoek = planWerkIn(start, 'TEST-onderzoek', 10)
   const naUitvoerenC = voerPlanningUit(alleenOnderzoek.toestand)

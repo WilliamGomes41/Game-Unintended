@@ -664,6 +664,10 @@ function controleerBoekingsregels(reservering: Reservering): void {
 }
 
 export function valideerPlannerInvoer(waarde: unknown): PlannerInvoer {
+  return leesPlannerInvoer(waarde, true)
+}
+
+function leesPlannerInvoer(waarde: unknown, eisVolledigeAfhankelijkheden: boolean): PlannerInvoer {
   const bron = eisObject(waarde, 'invoer')
   const spelregelVersie = eisTekst(eisAanwezig(bron, 'spelregelVersie', 'invoer'), 'invoer.spelregelVersie')
   const huidigeTijd = eisGeheel(eisAanwezig(bron, 'huidigeTijd', 'invoer'), 'invoer.huidigeTijd')
@@ -821,7 +825,10 @@ export function valideerPlannerInvoer(waarde: unknown): PlannerInvoer {
     for (const afhankelijk of opdracht.afhankelijkVan) {
       const eerder = planning.find(item => item.opdrachtId === afhankelijk)
       if (!eerder) {
-        throw new Validatiefout('afhankelijkheid planning ' + gepland.opdrachtId + ' ' + afhankelijk)
+        if (eisVolledigeAfhankelijkheden) {
+          throw new Validatiefout('afhankelijkheid planning ' + gepland.opdrachtId + ' ' + afhankelijk)
+        }
+        continue
       }
       if (eerder.eind > gepland.start) {
         throw new Validatiefout('volgorde planning ' + gepland.opdrachtId + ' ' + afhankelijk)
@@ -891,7 +898,7 @@ export function maakPlannerToestand(waarde: unknown): PlannerToestand {
 
 function eisToestand(waarde: unknown): PlannerToestand {
   const bron = eisObject(waarde, 'toestand')
-  const invoer = valideerPlannerInvoer(bron)
+  const invoer = leesPlannerInvoer(bron, false)
   const gestopt = eisBoolean(eisAanwezig(bron, 'gestopt', 'toestand'), 'toestand.gestopt')
   const herstartpunten = eisLijst(eisAanwezig(bron, 'herstartpunten', 'toestand'), 'toestand.herstartpunten')
     .map((item, index) => {
@@ -1589,8 +1596,7 @@ export function planWerkIn(
   }
   for (const afhankelijk of opdracht.afhankelijkVan) {
     const eerder = toestand.planning.find(item => item.opdrachtId === afhankelijk)
-    if (!eerder) throw new Planningsfout('afhankelijkheid ' + afhankelijk + ' is niet klaar')
-    if (eerder.eind > start) {
+    if (eerder && eerder.eind > start) {
       throw new Planningsfout('opdracht ' + opdrachtId + ' begint voor afhankelijkheid ' + afhankelijk)
     }
   }
@@ -1612,6 +1618,12 @@ export function planWerkIn(
   }
   const bezet = bezettingVrij(toestand, opdracht.specialistIds, start, eind, opdracht)
   if (bezet) throw new Planningsfout(bezet)
+  for (const gepland of toestand.planning) {
+    const andere = toestand.opdrachten.find(item => item.id === gepland.opdrachtId)
+    if (andere?.afhankelijkVan.includes(opdrachtId) && eind > gepland.start) {
+      throw new Planningsfout('opdracht ' + gepland.opdrachtId + ' begint voor afhankelijkheid ' + opdrachtId)
+    }
+  }
   const volgende = kopieerToestand(toestand)
   volgende.planning = [
     ...volgende.planning,
@@ -1636,9 +1648,29 @@ export function planWerkIn(
   }
 }
 
+function eisPlanningKlaarVoorUitvoeren(toestand: PlannerToestand): void {
+  for (const gepland of toestand.planning) {
+    const opdracht = zoekOpdracht(toestand.opdrachten, gepland.opdrachtId)
+    for (const afhankelijk of opdracht.afhankelijkVan) {
+      const eerder = toestand.planning.find(item => item.opdrachtId === afhankelijk)
+      if (!eerder) {
+        throw new Planningsfout(
+          'afhankelijkheid ' + afhankelijk + ' van opdracht ' + gepland.opdrachtId + ' is niet klaar',
+        )
+      }
+      if (eerder.eind > gepland.start) {
+        throw new Planningsfout(
+          'opdracht ' + gepland.opdrachtId + ' begint voor afhankelijkheid ' + afhankelijk,
+        )
+      }
+    }
+  }
+}
+
 export function voerPlanningUit(waarde: unknown): ToestandUitkomst {
   const toestand = eisToestand(waarde)
   eisNietGestopt(toestand)
+  eisPlanningKlaarVoorUitvoeren(toestand)
   const volgende = kopieerToestand(toestand)
   let laatsteEind = toestand.huidigeTijd
   for (const gepland of toestand.planning) {
