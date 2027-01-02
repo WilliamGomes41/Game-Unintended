@@ -47,6 +47,9 @@ export const OPEN_PUNT_TRAGE_PLANNER =
 export const OPEN_PUNT_AFSPRAKEN_EN_TOEZICHT =
   'overigeVastgesteldeAfspraken en gezamenlijkToezicht hebben geen effect op de beslissing. Deze opdracht wijzigt het beslismodel niet.'
 
+export const OPEN_PUNT_GEDRAGSREGELS_MISSIE2 =
+  'De gedragsregels voor aparte waarneming om 17.05, controle om 17.15, handmatige herverdeling, structurele oplossing en bevestiging door de ontvangende partij staan alleen als scenariodata. De uitvoering in het speelbare verloop vraagt een aparte opdracht. De motor kent één rooster voor teamwissel en geen bevestiging of herverdeling.'
+
 export type Ontbrekend = {
   readonly status: typeof ONTBREKEND
   readonly vraag: string
@@ -111,7 +114,7 @@ export type Ac7Uitslag =
   }
   | {
     soort: 'berekend'
-    rijen: Array<Ac7RijBron & { berekendTaakKomtBij: string }>
+    rijen: Array<Ac7RijBron & { berekendTaakKomtBij: string; berekendTeam: string }>
   }
 
 export type Missie2Doorloop = {
@@ -158,6 +161,7 @@ export function openPunten(): OpenPunt[] {
     { id: 'vooruitblik-afhankelijkheid-elders', tekst: OPEN_PUNT_VOORUITBLIK_AFHANKELIJKHEID_ELDERS },
     { id: 'trage-planner', tekst: OPEN_PUNT_TRAGE_PLANNER },
     { id: 'afspraken-en-toezicht', tekst: OPEN_PUNT_AFSPRAKEN_EN_TOEZICHT },
+    { id: 'gedragsregels-missie2', tekst: OPEN_PUNT_GEDRAGSREGELS_MISSIE2 },
   ]
 }
 
@@ -438,12 +442,40 @@ function openVeldenVanBron(bron: Record<string, unknown>): string[] {
     open.push('dossiersystemen')
   }
   const roosters = bron.roosters
-  if (isObject(roosters)) {
-    if (isOntbrekend(roosters.teamVoorWissel) || tekstOfOpen(roosters.teamVoorWissel) === null) {
+  if (Array.isArray(roosters)) {
+    const eerste = roosters[0]
+    if (
+      !isObject(eerste)
+      || tekstOfOpen(eerste.teamVoorWissel) === null
+      || tekstOfOpen(eerste.teamNaWissel) === null
+    ) {
       open.push('teamnamen')
     }
-  } else if (!Array.isArray(roosters)) {
+  } else if (isObject(roosters)) {
+    if (
+      isOntbrekend(roosters.teamVoorWissel)
+      || tekstOfOpen(roosters.teamVoorWissel) === null
+      || isOntbrekend(roosters.teamNaWissel)
+      || tekstOfOpen(roosters.teamNaWissel) === null
+    ) {
+      open.push('teamnamen')
+    }
+  } else {
     open.push('teamnamen')
+  }
+  const tijdenAc7 = isObject(bron.tijdstippen) ? bron.tijdstippen : {}
+  const ac7Bron = isObject(bron.ac7) ? bron.ac7 : {}
+  if (
+    minutenVan(tijdenAc7.nieuweWijzigingBinnengekomen) === null
+    && minutenVan(ac7Bron.aankomstDirect) === null
+    && minutenVan(ac7Bron.nieuweWijzigingBinnengekomen) === null
+  ) {
+    open.push('nieuweWijzigingBinnengekomen')
+  }
+  const overdracht = isObject(bron.overdracht) ? bron.overdracht : null
+  const fouttoestand = overdracht && isObject(overdracht.fout) ? overdracht.fout : null
+  if (!fouttoestand || typeof fouttoestand.taakBlijftBijVorigTeam !== 'boolean') {
+    if (!open.includes('taakBlijftBijVorigTeam')) open.push('taakBlijftBijVorigTeam')
   }
   const gewichten = isObject(bron.gewichten) ? bron.gewichten : {}
   if (isOntbrekend(gewichten.factorscoresPerActor) || gewichten.factorscoresPerActor === undefined) {
@@ -532,8 +564,8 @@ function eisMotorScenario(
   }
 
   let roosters = aanvulling.roosters
-  if (!roosters && Array.isArray(bron.roosters)) {
-    roosters = bron.roosters as Missie2Scenario['roosters']
+  if (!roosters) {
+    roosters = leesRoostersUitBron(bron.roosters) ?? undefined
   }
   if (!roosters || roosters.length === 0) {
     throw new Error('Teamnamen ontbreken; geef roosters expliciet als aanvulling, niet als bronwaarde')
@@ -679,9 +711,153 @@ function isCompleetMotorScenario(bron: Record<string, unknown>): bron is Record<
   })
 }
 
+function leesRoostersUitBron(waarde: unknown): Missie2Scenario['roosters'] | null {
+  if (Array.isArray(waarde) && waarde.length > 0) {
+    const roosters: Missie2Scenario['roosters'] = []
+    for (const item of waarde) {
+      if (
+        !isObject(item)
+        || typeof item.id !== 'string'
+        || tekstOfOpen(item.teamVoorWissel) === null
+        || tekstOfOpen(item.teamNaWissel) === null
+      ) {
+        return null
+      }
+      roosters.push({
+        id: item.id,
+        teamVoorWissel: String(item.teamVoorWissel),
+        teamNaWissel: String(item.teamNaWissel),
+      })
+    }
+    return roosters
+  }
+  if (
+    isObject(waarde)
+    && tekstOfOpen(waarde.teamVoorWissel)
+    && tekstOfOpen(waarde.teamNaWissel)
+  ) {
+    return [{
+      id: typeof waarde.id === 'string' && waarde.id.trim().length > 0 ? waarde.id : 'wijkteams',
+      teamVoorWissel: String(waarde.teamVoorWissel),
+      teamNaWissel: String(waarde.teamNaWissel),
+    }]
+  }
+  return null
+}
+
+function leesFouttoestand(bron: Record<string, unknown>): boolean | null {
+  const overdracht = isObject(bron.overdracht) ? bron.overdracht : null
+  if (!overdracht || !isObject(overdracht.fout)) return null
+  return typeof overdracht.fout.taakBlijftBijVorigTeam === 'boolean'
+    ? overdracht.fout.taakBlijftBijVorigTeam
+    : null
+}
+
+function avondAankomstDirect(bron: Record<string, unknown>): number | null {
+  const tijden = isObject(bron.tijdstippen) ? bron.tijdstippen : {}
+  const ac7 = isObject(bron.ac7) ? bron.ac7 : {}
+  return minutenVan(tijden.nieuweWijzigingBinnengekomen)
+    ?? minutenVan(ac7.aankomstDirect)
+    ?? minutenVan(ac7.nieuweWijzigingBinnengekomen)
+}
+
+function avondDienstwissel(bron: Record<string, unknown>, motorScenario: Missie2Scenario): number | null {
+  const tijden = isObject(bron.tijdstippen) ? bron.tijdstippen : {}
+  const ac7 = isObject(bron.ac7) ? bron.ac7 : {}
+  return minutenVan(tijden.dienstwissel)
+    ?? minutenVan(ac7.dienstwissel)
+    ?? (Number.isFinite(motorScenario.tijdstippen.dienstwissel)
+      ? motorScenario.tijdstippen.dienstwissel
+      : null)
+}
+
+function avondTaakWaarneming(bron: Record<string, unknown>, motorScenario: Missie2Scenario): number | null {
+  const tijden = isObject(bron.tijdstippen) ? bron.tijdstippen : {}
+  const ac7 = isObject(bron.ac7) ? bron.ac7 : {}
+  return minutenVan(tijden.taakWaarneming)
+    ?? minutenVan(ac7.taakWaarneming)
+    ?? (Number.isFinite(motorScenario.tijdstippen.taakWaarneming)
+      ? motorScenario.tijdstippen.taakWaarneming
+      : null)
+}
+
+function lateGesprekId(motorScenario: Missie2Scenario): string {
+  const eersteVerzending = motorScenario.tijdstippen.eersteVerzending
+  const late = motorScenario.gesprekken.find(
+    gesprek => gesprek.tijdstip + motorScenario.tijdstippen.wijzigingNaGesprek > eersteVerzending,
+  )
+  if (!late) throw new Error('Avondberekening mist een late wijziging na de eerste verzending')
+  return late.id
+}
+
+/**
+ * Aparte avondberekening voor AC7. De middagtijdlijn blijft ongewijzigd.
+ * Vertraagde aankomst heeft geen eigen kloktijd: zij valt op of na de dienstwissel.
+ * Geen dienstwissel gebruikt geen nieuw kloktijdstip; de wissel valt dan buiten de waarneming.
+ */
+function berekenAc7Rij(
+  bron: Record<string, unknown>,
+  motorScenario: Missie2Scenario,
+  rij: Ac7RijBron,
+  taakBlijftBijVorigTeam: boolean,
+  roosterId: string,
+  tijdstip: number,
+): { berekendTaakKomtBij: string; berekendTeam: string } {
+  const dienstwissel = avondDienstwissel(bron, motorScenario)
+  const taakWaarneming = avondTaakWaarneming(bron, motorScenario)
+  const aankomstDirect = avondAankomstDirect(bron)
+  if (dienstwissel === null || taakWaarneming === null || aankomstDirect === null) {
+    throw new Error('AC7-avondtijden ontbreken')
+  }
+  const basisRooster = motorScenario.roosters.find(item => item.id === roosterId)
+    ?? motorScenario.roosters[0]
+  if (!basisRooster) throw new Error('AC7 mist een rooster')
+  const teamVoorWissel = basisRooster.teamVoorWissel
+  const teamNaWissel = rij.nieuwTeam ? basisRooster.teamNaWissel : basisRooster.teamVoorWissel
+  const avondRoosterId = basisRooster.id
+  const avondScenario: Missie2Scenario = {
+    ...motorScenario,
+    tijdstippen: {
+      ...motorScenario.tijdstippen,
+      dienstwissel: rij.dienstwissel ? dienstwissel : Number.MAX_SAFE_INTEGER,
+      taakWaarneming,
+      aankomstDirect,
+      aankomstVertraagd: dienstwissel,
+    },
+    roosters: [{
+      id: avondRoosterId,
+      teamVoorWissel,
+      teamNaWissel,
+    }],
+    werelden: [{
+      id: 'ac7-avond',
+      mechanismen: {
+        correctieVertrektNiet: false,
+        oudBerichtOverschrijft: false,
+        taakBlijftBijVorigTeam,
+        correctieVertraagd: rij.vertraging,
+      },
+    }],
+  }
+  const proef = voerProefUit(avondScenario, {
+    id: 'ac7-' + rij.id,
+    tijdstip,
+    wereldId: 'ac7-avond',
+    gesprekId: lateGesprekId(motorScenario),
+    actie: 'geen',
+    roosterId: avondRoosterId,
+  })
+  return {
+    berekendTeam: proef.uitkomst.taakBij,
+    berekendTaakKomtBij: proef.uitkomst.taakBij === proef.uitkomst.juisteTeam
+      ? 'Juiste team'
+      : 'Oud team',
+  }
+}
+
 export function naarMotorScenario(
   bron: unknown,
-  aanvulling: MotorAanvulling,
+  aanvulling: MotorAanvulling = {},
 ): Missie2Scenario {
   const object = alsBronObject(bron)
   if (isCompleetMotorScenario(object)) {
@@ -692,7 +868,7 @@ export function naarMotorScenario(
 
 export function speelMissie2Door(
   bron: unknown,
-  aanvulling: MotorAanvulling,
+  aanvulling: MotorAanvulling = {},
   roosterId: string,
   tijdstip: number,
 ): Missie2Doorloop {
@@ -720,16 +896,65 @@ export function speelMissie2Door(
   })
 
   const ac7Rijen = leesAc7Rijen(object)
-  const ac7Open = ['dienstwissel', 'taakWaarneming', 'teamnamen', 'taakBlijftBijVorigTeam']
-    .filter(veld => openVelden.includes(veld))
-  if (ac7Open.length === 0) {
-    throw new Error(
-      'AC7-bronvelden zijn aanwezig, maar deze opdracht rekent de vijf taakuitkomsten niet uit verzonnen tijden of namen.',
-    )
+  const ac7Open = [
+    'dienstwissel',
+    'taakWaarneming',
+    'teamnamen',
+    'taakBlijftBijVorigTeam',
+    'nieuweWijzigingBinnengekomen',
+  ].filter(veld => openVelden.includes(veld))
+  let ac7: Ac7Uitslag
+  if (ac7Open.length > 0) {
+    ac7 = { soort: 'open', rijen: ac7Rijen, ontbrekendeWaarden: ac7Open }
+  } else {
+    const fouttoestand = leesFouttoestand(object)
+    if (fouttoestand === null) {
+      ac7 = {
+        soort: 'open',
+        rijen: ac7Rijen,
+        ontbrekendeWaarden: ['taakBlijftBijVorigTeam'],
+      }
+    } else {
+      ac7 = {
+        soort: 'berekend',
+        rijen: ac7Rijen.map(rij => ({
+          ...rij,
+          ...berekenAc7Rij(object, motorScenario, rij, fouttoestand, roosterId, tijdstip),
+        })),
+      }
+    }
   }
-  const ac7: Ac7Uitslag = { soort: 'open', rijen: ac7Rijen, ontbrekendeWaarden: ac7Open }
 
   return { cellen, ac7, openVelden }
+}
+
+export function berekenAc7VoorToestand(
+  bron: unknown,
+  taakBlijftBijVorigTeam: boolean,
+  roosterId: string,
+  tijdstip: number,
+  aanvulling: MotorAanvulling = {},
+): Ac7Uitslag {
+  const object = alsBronObject(bron)
+  const openVelden = openVeldenVanBron(object)
+  const ac7Rijen = leesAc7Rijen(object)
+  const ac7Open = [
+    'dienstwissel',
+    'taakWaarneming',
+    'teamnamen',
+    'nieuweWijzigingBinnengekomen',
+  ].filter(veld => openVelden.includes(veld))
+  if (ac7Open.length > 0) {
+    return { soort: 'open', rijen: ac7Rijen, ontbrekendeWaarden: ac7Open }
+  }
+  const motorScenario = naarMotorScenario(object, aanvulling)
+  return {
+    soort: 'berekend',
+    rijen: ac7Rijen.map(rij => ({
+      ...rij,
+      ...berekenAc7Rij(object, motorScenario, rij, taakBlijftBijVorigTeam, roosterId, tijdstip),
+    })),
+  }
 }
 
 export function berekenCellenViaMotor(

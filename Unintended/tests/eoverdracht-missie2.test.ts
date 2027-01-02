@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
+  BRON_BESLUIT_EIGENAAR,
+  BRON_LINEAR,
   eoverdrachtMissie2,
   isOntbrekend,
   type ExtraActie,
@@ -160,6 +162,7 @@ function wereldMechanismen(id: WereldId): {
   correctieVertrektNiet: boolean
   oudBerichtOverschrijft: boolean
   correctieVertraagd: boolean
+  taakBlijftBijVorigTeam: boolean
 } {
   const wereld = eoverdrachtMissie2.werelden.find(item => item.id === id)
   if (!wereld) throw new Error('Wereld ontbreekt: ' + id)
@@ -167,29 +170,26 @@ function wereldMechanismen(id: WereldId): {
     correctieVertrektNiet: wereld.mechanismen.correctieVertrektNiet,
     oudBerichtOverschrijft: wereld.mechanismen.oudBerichtOverschrijft,
     correctieVertraagd: wereld.mechanismen.correctieVertraagd,
+    taakBlijftBijVorigTeam: wereld.mechanismen.taakBlijftBijVorigTeam,
   }
 }
 
-/**
- * Zet bekende scenariowaarden om naar motorinvoer.
- * Open tijden en namen blijven buiten de scenariobron. De motor krijgt hier
- * alleen een lokale proefwaarde waar de 18 cellen van UIT/IN/SCHERM niet van
- * afhangen. Die proefwaarde is geen brongegeven.
- */
 function motorScenarioVoorUitkomstcellen(): Missie2Scenario {
   const tijden = eoverdrachtMissie2.tijdstippen
+  const rooster = eoverdrachtMissie2.roosters[0]
+  if (!rooster) throw new Error('Rooster ontbreekt')
   return {
     versie: eoverdrachtMissie2.versie,
     tijdstippen: {
       eersteVerzending: tijden.eersteVerzending.minutenNaMiddernacht,
       wijzigingNaGesprek: tijden.wijzigingNaGesprekMinuten,
       opnieuwVersturen: tijden.opnieuwVersturen.minutenNaMiddernacht,
-      schermVerversen: minutenOfOpen(tijden.schermVerversen),
+      schermVerversen: tijden.schermVerversen.minutenNaMiddernacht,
       waarneming: tijden.waarneming.minutenNaMiddernacht,
       aankomstDirect: tijden.aankomstDirect.minutenNaMiddernacht,
       aankomstVertraagd: tijden.aankomstVertraagd.minutenNaMiddernacht,
-      dienstwissel: minutenOfOpen(tijden.dienstwissel),
-      taakWaarneming: minutenOfOpen(tijden.taakWaarneming),
+      dienstwissel: tijden.dienstwissel.minutenNaMiddernacht,
+      taakWaarneming: tijden.taakWaarneming.minutenNaMiddernacht,
     },
     gesprekken: eoverdrachtMissie2.gesprekken.map(gesprek => ({
       id: gesprek.id,
@@ -201,31 +201,20 @@ function motorScenarioVoorUitkomstcellen(): Missie2Scenario {
       naWijziging: eoverdrachtMissie2.inhoud.naWijziging,
     },
     bestemming: {
-      verzender: 'open-dossiersysteem-verzender',
-      ontvanger: 'open-dossiersysteem-ontvanger',
-      scherm: 'open-scherm',
+      verzender: eoverdrachtMissie2.bestemming.verzender,
+      ontvanger: eoverdrachtMissie2.bestemming.ontvanger,
+      scherm: eoverdrachtMissie2.bestemming.scherm,
     },
     roosters: [{
-      id: 'open-rooster',
-      teamVoorWissel: 'open-team-voor',
-      teamNaWissel: 'open-team-na',
+      id: rooster.id,
+      teamVoorWissel: rooster.teamVoorWissel,
+      teamNaWissel: rooster.teamNaWissel,
     }],
     werelden: eoverdrachtMissie2.werelden.map(wereld => ({
       id: wereld.id,
-      mechanismen: {
-        ...wereldMechanismen(wereld.id),
-        taakBlijftBijVorigTeam: false,
-      },
+      mechanismen: wereldMechanismen(wereld.id),
     })),
   }
-}
-
-function schermHangtAfVanOpenVerversen(
-  wereldId: WereldId,
-  gesprekId: string,
-  actie: ExtraActie,
-): boolean {
-  return wereldId === 'S' && gesprekId === 'laat-13.25' && actie === 'verversen'
 }
 
 function motorScenarioVoorCasus(
@@ -255,30 +244,21 @@ function motorScenarioVoorCasus(
       acties: ['geen', 'opnieuw', 'verversen'],
       inhoud: { voorWijziging: 'oud', naWijziging: 'nieuw' },
       bestemming: {
-        verzender: 'open-dossiersysteem-verzender',
-        ontvanger: 'open-dossiersysteem-ontvanger',
-        scherm: 'open-scherm',
+        verzender: eoverdrachtMissie2.bestemming.verzender,
+        ontvanger: eoverdrachtMissie2.bestemming.ontvanger,
+        scherm: eoverdrachtMissie2.bestemming.scherm,
       },
-      roosters: [{
-        id: 'open-rooster',
-        teamVoorWissel: 'open-team-voor',
-        teamNaWissel: 'open-team-na',
-      }],
+      roosters: eoverdrachtMissie2.roosters.map(rooster => ({
+        id: rooster.id,
+        teamVoorWissel: rooster.teamVoorWissel,
+        teamNaWissel: rooster.teamNaWissel,
+      })),
       werelden: eoverdrachtMissie2.werelden.map(wereld => ({
         id: wereld.id,
-        mechanismen: {
-          ...wereldMechanismen(wereld.id),
-          taakBlijftBijVorigTeam: false,
-        },
+        mechanismen: wereldMechanismen(wereld.id),
       })),
     },
   }
-}
-
-function minutenOfOpen(waarde: { minutenNaMiddernacht: number } | { status: string }): number {
-  if (isOntbrekend(waarde)) return Number.NaN
-  if ('minutenNaMiddernacht' in waarde) return waarde.minutenNaMiddernacht
-  return Number.NaN
 }
 
 function ontbrekendeScoreTeltAlsInstemming(score: unknown): boolean {
@@ -295,7 +275,9 @@ test('Scenario AC1 bevat de vrijgegeven missie-2-gegevens', () => {
   expect(data.tijdstippen.lateOproep).toEqual({ klok: '13.25', minutenNaMiddernacht: 805 })
   expect(data.tijdstippen.wijzigingNaLateOproep).toEqual({ klok: '13.30', minutenNaMiddernacht: 810 })
   expect(data.tijdstippen.opnieuwVersturen).toEqual({ klok: '13.35', minutenNaMiddernacht: 815 })
+  expect(data.tijdstippen.schermVerversen).toEqual({ klok: '13.38', minutenNaMiddernacht: 818 })
   expect(data.tijdstippen.waarneming).toEqual({ klok: '13.40', minutenNaMiddernacht: 820 })
+  expect(data.tijdstippen.aankomstDirect).toEqual({ klok: '13.30', minutenNaMiddernacht: 810 })
   expect(data.tijdstippen.vertrekKarim).toEqual({ klok: '14.00', minutenNaMiddernacht: 840 })
   expect(data.tijdstippen.aankomstVertraagd).toEqual({ klok: '14.05', minutenNaMiddernacht: 845 })
   expect(data.tijdstippen.vroegeOproep).toEqual({ klok: '12.55', minutenNaMiddernacht: 775 })
@@ -364,17 +346,19 @@ test('Scenario AC1 bevat de vrijgegeven missie-2-gegevens', () => {
   )
   expect(data.missie.opdracht).toBe('Reproduceer het verschil en sluit een andere oorzaak uit.')
 
-  expect(isOntbrekend(data.tijdstippen.schermVerversen)).toBe(true)
-  expect(isOntbrekend(data.tijdstippen.dienstwissel)).toBe(true)
-  expect(isOntbrekend(data.tijdstippen.taakWaarneming)).toBe(true)
-  expect(isOntbrekend(data.bestemming.verzender)).toBe(true)
-  expect(isOntbrekend(data.roosters.teamVoorWissel)).toBe(true)
-  expect(isOntbrekend(data.roosters.teamNaWissel)).toBe(true)
+  expect(data.tijdstippen.dienstwissel).toEqual({ klok: '17.00', minutenNaMiddernacht: 1020 })
+  expect(data.tijdstippen.taakWaarneming).toEqual({ klok: '17.05', minutenNaMiddernacht: 1025 })
+  expect(data.bestemming.verzender).toBe('Mediora')
+  expect(data.bestemming.ontvanger).toBe('Carevia')
+  expect(data.bestemming.scherm).toBe('Carevia')
+  expect(data.roosters[0]?.teamVoorWissel).toBe('Wijkteam Noord')
+  expect(data.roosters[0]?.teamNaWissel).toBe('Wijkteam Zuid')
   expect(isOntbrekend(data.gewichten.factorscoresPerActor)).toBe(true)
   expect(isOntbrekend(data.gewichten.persoonlijkeGewichtenPerActor)).toBe(true)
   expect(data.gewichten.factorscoresPerActor).not.toBe(0)
   expect(ontbrekendeScoreTeltAlsInstemming(data.gewichten.factorscoresPerActor)).toBe(false)
   expect(ontbrekendeScoreTeltAlsInstemming(0)).toBe(true)
+  expect(Object.keys(data.open)).toEqual(['factorscoresPerActor', 'persoonlijkeGewichtenPerActor'])
 
   expect(bronTekst).not.toMatch(/WilliamGomes41|auteursnaam|downloadlink|https?:\/\//i)
   expect(bronTekst).not.toMatch(/from ['"].*simulation/)
@@ -384,7 +368,7 @@ test('Scenario AC1 bevat de vrijgegeven missie-2-gegevens', () => {
 
 test('Scenario AC2 reproduceert de 18 cellen van de uitkomstentabel', () => {
   const scenario = motorScenarioVoorUitkomstcellen()
-  const cellen = berekenUitkomstcellen(scenario, 'open-rooster', 1)
+  const cellen = berekenUitkomstcellen(scenario, 'wijkteams', 1)
   expect(cellen).toHaveLength(18)
 
   let gezien = 0
@@ -398,7 +382,7 @@ test('Scenario AC2 reproduceert de 18 cellen van de uitkomstentabel', () => {
         wereldId,
         gesprekId: rij.gesprekId,
         actie: rij.actie,
-        roosterId: 'open-rooster',
+        roosterId: 'wijkteams',
       })
       expect(berichtenAlsKaart(proef.uitkomst.uit)).toEqual(LOGKAARTEN[verwacht.uit])
       expect(berichtenAlsKaart(proef.uitkomst.in)).toEqual(LOGKAARTEN[verwacht.in])
@@ -407,14 +391,6 @@ test('Scenario AC2 reproduceert de 18 cellen van de uitkomstentabel', () => {
         cel.wereldId === wereldId && cel.gesprekId === rij.gesprekId && cel.actie === rij.actie)
       expect(motorCel).toBeDefined()
 
-      if (
-        schermHangtAfVanOpenVerversen(wereldId, rij.gesprekId, rij.actie)
-        && isOntbrekend(eoverdrachtMissie2.tijdstippen.schermVerversen)
-      ) {
-        expect(SCHERMKAARTEN[verwacht.scherm]).toBe('Eva komt vanavond.')
-        continue
-      }
-
       expect(proef.uitkomst.scherm).toBe(SCHERMKAARTEN[verwacht.scherm])
       expect(motorCel?.scherm).toBe(SCHERMKAARTEN[verwacht.scherm])
     }
@@ -422,33 +398,61 @@ test('Scenario AC2 reproduceert de 18 cellen van de uitkomstentabel', () => {
   expect(gezien).toBe(18)
 })
 
-test('Scenario AC2 wachtend op invoer: scherm S bij late oproep en verversen', () => {
-  expect(isOntbrekend(eoverdrachtMissie2.tijdstippen.schermVerversen)).toBe(true)
+test('Scenario AC2 berekent scherm S bij late oproep en verversen met 13.38', () => {
+  expect(eoverdrachtMissie2.tijdstippen.schermVerversen).toEqual({
+    klok: '13.38',
+    minutenNaMiddernacht: 818,
+  })
+  expect(eoverdrachtMissie2.bronnen['tijdstippen.schermVerversen']).toBe(BRON_BESLUIT_EIGENAAR)
   const scenario = motorScenarioVoorUitkomstcellen()
   const proef = voerProefUit(scenario, {
-    id: 'wacht-verversen',
+    id: 's-verversen',
     tijdstip: 1,
     wereldId: 'S',
     gesprekId: 'laat-13.25',
     actie: 'verversen',
-    roosterId: 'open-rooster',
+    roosterId: 'wijkteams',
   })
   expect(berichtenAlsKaart(proef.uitkomst.uit)).toEqual(LOGKAARTEN['2'])
   expect(berichtenAlsKaart(proef.uitkomst.in)).toEqual(LOGKAARTEN['2'])
-  expect(Number.isNaN(scenario.tijdstippen.schermVerversen)).toBe(true)
+  expect(proef.uitkomst.scherm).toBe(SCHERMKAARTEN.A)
+  expect(proef.uitkomst.scherm).toBe('Eva komt vanavond.')
+  expect(scenario.tijdstippen.schermVerversen).toBe(818)
+  expect(eoverdrachtMissie2.tijdlijn.map(item => item.tijdstip.klok)).toEqual([
+    '12.30',
+    '13.10',
+    '13.25',
+    '13.30',
+    '13.38',
+    '13.40',
+    '14.00',
+  ])
 })
 
 test('Scenario AC3 reproduceert de AC7-waarden van dienstwissel, nieuw team en vertraging', () => {
   expect(eoverdrachtMissie2.ac7.rijen).toEqual(AC7_BRON)
-  expect(isOntbrekend(eoverdrachtMissie2.ac7.dienstwissel)).toBe(true)
-  expect(isOntbrekend(eoverdrachtMissie2.ac7.taakWaarneming)).toBe(true)
-  expect(isOntbrekend(eoverdrachtMissie2.tijdstippen.dienstwissel)).toBe(true)
-  expect(isOntbrekend(eoverdrachtMissie2.tijdstippen.taakWaarneming)).toBe(true)
-  expect(isOntbrekend(eoverdrachtMissie2.roosters.teamVoorWissel)).toBe(true)
+  expect(eoverdrachtMissie2.ac7.dienstwissel).toEqual({ klok: '17.00', minutenNaMiddernacht: 1020 })
+  expect(eoverdrachtMissie2.ac7.taakWaarneming).toEqual({ klok: '17.05', minutenNaMiddernacht: 1025 })
+  expect(eoverdrachtMissie2.tijdstippen.transferbalieSluit).toEqual({ klok: '16.55', minutenNaMiddernacht: 1015 })
+  expect(eoverdrachtMissie2.tijdstippen.nieuweWijzigingBinnengekomen).toEqual({
+    klok: '16.59',
+    minutenNaMiddernacht: 1019,
+  })
+  expect(eoverdrachtMissie2.tijdstippen.dienstwissel).toEqual({ klok: '17.00', minutenNaMiddernacht: 1020 })
+  expect(eoverdrachtMissie2.tijdstippen.taakWaarneming).toEqual({ klok: '17.05', minutenNaMiddernacht: 1025 })
+  expect(eoverdrachtMissie2.tijdstippen.controleOnbevestigdeTaken).toEqual({
+    klok: '17.15',
+    minutenNaMiddernacht: 1035,
+  })
+  expect(eoverdrachtMissie2.roosters[0]?.teamVoorWissel).toBe('Wijkteam Noord')
+  expect(eoverdrachtMissie2.roosters[0]?.teamNaWissel).toBe('Wijkteam Zuid')
   expect(eoverdrachtMissie2.genoemdeTijdenBuitenAc7.every(item => item.hoortBijAc7 === false)).toBe(true)
-  expect(eoverdrachtMissie2.genoemdeTijdenBuitenAc7.map(item => item.tijdstip.klok)).toEqual(['16.55', '17.00'])
-  expect(bronTekst).not.toMatch(/dienstwissel:\s*tijd\('17\.00'/)
-  expect(bronTekst).not.toMatch(/taakWaarneming:\s*tijd\('/)
+  expect(eoverdrachtMissie2.genoemdeTijdenBuitenAc7.map(item => item.tijdstip.klok)).toEqual(['17.15'])
+  expect(eoverdrachtMissie2.ac7.aankomstDirect).toEqual({ klok: '16.59', minutenNaMiddernacht: 1019 })
+  expect(eoverdrachtMissie2.ac7.aankomstVertraagdVolgorde).toBe(
+    'op of na de dienstwissel, nadat de cliënt van wijkteam is gewisseld',
+  )
+  expect(bronTekst).not.toMatch(/aankomstVertraagdAvond:\s*tijd\('/)
 
   const start = eoverdrachtMissie2.ac7.rijen[0]
   const controle = eoverdrachtMissie2.ac7.rijen[4]
@@ -462,12 +466,16 @@ test('Scenario AC3 reproduceert de AC7-waarden van dienstwissel, nieuw team en v
   expect(eoverdrachtMissie2.ac7.rijen.find(rij => rij.id === 'Proef C')?.vertraging).toBe(false)
 })
 
-test('Scenario AC3 wachtend op invoer: vijf AC7-uitkomsten nog niet uit de bron te berekenen', () => {
-  expect(isOntbrekend(eoverdrachtMissie2.tijdstippen.dienstwissel)).toBe(true)
-  expect(isOntbrekend(eoverdrachtMissie2.tijdstippen.taakWaarneming)).toBe(true)
-  const scenario = motorScenarioVoorUitkomstcellen()
-  expect(Number.isNaN(scenario.tijdstippen.dienstwissel)).toBe(true)
-  expect(Number.isNaN(scenario.tijdstippen.taakWaarneming)).toBe(true)
+test('Scenario AC3 kopie zonder dienstwissel houdt AC7-tijden open', () => {
+  const kopie = {
+    ...eoverdrachtMissie2,
+    tijdstippen: {
+      ...eoverdrachtMissie2.tijdstippen,
+      dienstwissel: { status: 'ontbreekt', vraag: 'synthetisch ontbrekende dienstwissel' },
+    },
+  }
+  expect(isOntbrekend(kopie.tijdstippen.dienstwissel)).toBe(true)
+  expect(eoverdrachtMissie2.tijdstippen.dienstwissel.klok).toBe('17.00')
 })
 
 test('Scenario AC3 vergelijking met gewijzigde bezetting blijft onbeslist', () => {
@@ -478,7 +486,7 @@ test('Scenario AC3 vergelijking met gewijzigde bezetting blijft onbeslist', () =
     wereldId: 'D',
     gesprekId: 'laat-13.25',
     actie: 'geen',
-    roosterId: 'open-rooster',
+    roosterId: 'wijkteams',
   })
   const andereBezetting: Proef = {
     ...basis,
@@ -500,7 +508,7 @@ test('Scenario AC4 bewaart de voorspelcasussen en hun uitkomsten', () => {
         wereldId,
         gesprekId: 'correctie',
         actie,
-        roosterId: 'open-rooster',
+        roosterId: 'wijkteams',
       })
       const verwacht = VOORSPELTABEL[casus.id][wereldId]
       expect(proef.uitkomst.uit.at(-1)?.inhoud).toBe(verwacht.laatstVerzondenAdres)
@@ -518,9 +526,103 @@ test('Scenario AC5 controle en harde regels', () => {
   expect(bronTekst).not.toMatch(/openai|anthropic|chatgpt/i)
   expect(bronTekst).not.toMatch(/WilliamGomes41/)
   expect(bronTekst).not.toMatch(/https?:\/\//)
+  const testbron = readFileSync(new URL('./eoverdracht-missie2.test.ts', import.meta.url), 'utf8')
+  expect(testbron).not.toMatch(/test\('[^']*wachtend/)
+  expect(testbron).not.toMatch(/test\.todo|test\.skip/)
   const eerste = JSON.stringify(eoverdrachtMissie2)
   const tweede = JSON.stringify(eoverdrachtMissie2)
   expect(tweede).toBe(eerste)
   expect(eoverdrachtMissie2.betrokkenen.fictief).toBe(true)
   expect(ontbrekendeScoreTeltAlsInstemming(eoverdrachtMissie2.gewichten.factorscoresPerActor)).toBe(false)
+})
+
+test('Scenario AC4 legt fictieve namen en gescheiden gedragsregels vast', () => {
+  const data = eoverdrachtMissie2
+  expect(data.organisaties.ziekenhuis).toBe('Stadshospitaal Middenwaard')
+  expect(data.organisaties.vvt).toBe('Stichting Zorg aan de Waard')
+  expect(data.betrokkenen.dossiersystemen.ziekenhuisdossier).toBe('Mediora')
+  expect(data.betrokkenen.dossiersystemen.wijkzorgdossier).toBe('Carevia')
+  expect(data.teams.verzendend).toBe('Transferteam Middenwaard')
+  expect(data.teams.ontvangend).toBe('Wijkteam Noord')
+  expect(data.teams.alternatief).toBe('Wijkteam Zuid')
+  expect(data.diensten.overdag).toBe('Dagdienst')
+  expect(data.diensten.avond).toBe('Avonddienst')
+  expect(data.roosters[0]?.teamVoorWissel).toBe('Wijkteam Noord')
+  expect(data.roosters[0]?.teamNaWissel).toBe('Wijkteam Zuid')
+  expect(data.roosters[0]?.teamVoorWissel).not.toBe(data.diensten.avond)
+  expect(data.roosters[0]?.teamNaWissel).not.toBe(data.diensten.overdag)
+  expect(data.bestemming).toEqual({
+    verzender: 'Mediora',
+    ontvanger: 'Carevia',
+    scherm: 'Carevia',
+  })
+  expect(data.werelden.every(wereld => wereld.mechanismen.taakBlijftBijVorigTeam === false)).toBe(true)
+  expect(data.overdracht.normaal.taakBlijftBijVorigTeam).toBe(false)
+  expect(data.overdracht.fout.taakBlijftBijVorigTeam).toBe(true)
+  expect(data.digitaleMissie2.speelbareWerelden).toEqual(['N', 'D', 'S'])
+
+  expect(data.gedragsregels.controleWerkvoorraadApartVanWaarneming.controleWerkvoorraad.klok).toBe('17.05')
+  expect(data.gedragsregels.controleWerkvoorraadApartVanWaarneming.daadwerkelijkeWaarnemingApart).toBe(true)
+  expect(data.tijdstippen.controleWerkvoorraad.klok).toBe('17.05')
+  expect(data.tijdstippen.taakWaarneming.klok).toBe('17.05')
+  expect(data.gedragsregels.controleOnbevestigdeTaken.tijdstip.klok).toBe('17.15')
+  expect(data.gedragsregels.handmatigeHerverdeling.tekst).toBe(
+    'Een bevoegde medewerker kan de taak overdragen.',
+  )
+  expect(data.gedragsregels.structureleOplossing.tekst).toBe(
+    'Correcte automatische herroutering na succesvolle beproeving.',
+  )
+  expect(data.gedragsregels.bevestigingOntvangendePartij.vereist).toBe(true)
+  expect(data.gedragsregels.bevestigingOntvangendePartij.tekst).toBe(
+    'Een taak geldt pas als overgenomen wanneer de ontvangende partij de verantwoordelijkheid daadwerkelijk heeft bevestigd.',
+  )
+})
+
+test('Scenario AC5 houdt factorscores en persoonlijke gewichten open', () => {
+  expect(eoverdrachtMissie2.gewichten.factorscoresPerActor).toEqual({
+    status: 'ontbreekt',
+    vraag: 'Factorscores per actor staan niet in de bronnen.',
+  })
+  expect(eoverdrachtMissie2.gewichten.persoonlijkeGewichtenPerActor).toEqual({
+    status: 'ontbreekt',
+    vraag: 'Persoonlijke gewichten per actor staan niet in de bronnen.',
+  })
+  expect(eoverdrachtMissie2.open.factorscoresPerActor.status).toBe('ontbreekt')
+  expect(eoverdrachtMissie2.open.persoonlijkeGewichtenPerActor.status).toBe('ontbreekt')
+  expect(eoverdrachtMissie2.gewichten.basis.map(item => item.percentage)).toEqual([30, 25, 15, 15, 15])
+  expect(eoverdrachtMissie2.gewichten.factorscoresPerActor).not.toBe(0)
+  expect(eoverdrachtMissie2.gewichten.persoonlijkeGewichtenPerActor).not.toEqual(
+    eoverdrachtMissie2.gewichten.basis,
+  )
+  expect(ontbrekendeScoreTeltAlsInstemming(eoverdrachtMissie2.gewichten.factorscoresPerActor)).toBe(false)
+})
+
+test('Scenario AC6 koppelt elke ingevulde waarde aan Linear of het eigenaarsbesluit', () => {
+  const bronnen = eoverdrachtMissie2.bronnen
+  expect(bronnen['tijdstippen.schermVerversen']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['tijdstippen.controleWerkvoorraad']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['tijdstippen.taakWaarneming']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['tijdstippen.controleOnbevestigdeTaken']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['tijdstippen.transferbalieSluit']).toBe(BRON_LINEAR)
+  expect(bronnen['tijdstippen.nieuweWijzigingBinnengekomen']).toBe(BRON_LINEAR)
+  expect(bronnen['tijdstippen.dienstwissel']).toBe(BRON_LINEAR)
+  expect(bronnen['organisaties.ziekenhuis']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['organisaties.vvt']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['betrokkenen.dossiersystemen.ziekenhuisdossier']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['betrokkenen.dossiersystemen.wijkzorgdossier']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['teams.verzendend']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['teams.ontvangend']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['teams.alternatief']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['diensten.overdag']).toBe(BRON_BESLUIT_EIGENAAR)
+  expect(bronnen['diensten.avond']).toBe(BRON_BESLUIT_EIGENAAR)
+  for (const bron of Object.values(bronnen)) {
+    expect(bron === BRON_LINEAR || bron === BRON_BESLUIT_EIGENAAR).toBe(true)
+  }
+  expect(Object.keys(eoverdrachtMissie2.open)).toEqual([
+    'factorscoresPerActor',
+    'persoonlijkeGewichtenPerActor',
+  ])
+  expect(bronTekst).toContain('13.38')
+  expect(bronTekst).toContain('Wijkteam Noord')
+  expect(bronTekst).toContain('besluit eigenaar 2027-01-02')
 })

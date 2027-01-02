@@ -5,9 +5,16 @@
  *
  * Ontbrekende bronwaarden blijven open tot de eigenaar ze invult. Een open
  * waarde is geen standaardwaarde en telt niet als nul of als neutraal.
+ *
+ * Bron per waarde: Linear of besluit eigenaar 2027-01-02. Zie `bronnen`.
  */
 
 export const ONTBREKEND = 'ontbreekt' as const
+
+export const BRON_LINEAR = 'Linear' as const
+export const BRON_BESLUIT_EIGENAAR = 'besluit eigenaar 2027-01-02' as const
+
+export type Bronvermelding = typeof BRON_LINEAR | typeof BRON_BESLUIT_EIGENAAR
 
 export type Ontbrekend = {
   readonly status: typeof ONTBREKEND
@@ -54,31 +61,6 @@ export type VoorspelUitkomst = {
   readonly getoondAdres: Adresstand
 }
 
-const vraagVerversen: Ontbrekend = {
-  status: ONTBREKEND,
-  vraag: 'Het tijdstip waarop Karim ververst in de oorspronkelijke casus staat niet in de bronnen.',
-}
-
-const vraagDienstwissel: Ontbrekend = {
-  status: ONTBREKEND,
-  vraag: 'De kloktijd van de dienstwissel voor het AC7-voorbeeld staat niet in de bronnen.',
-}
-
-const vraagTaakwaarneming: Ontbrekend = {
-  status: ONTBREKEND,
-  vraag: 'De kloktijd van de taakwaarneming voor het AC7-voorbeeld staat niet in de bronnen.',
-}
-
-const vraagDossiersystemen: Ontbrekend = {
-  status: ONTBREKEND,
-  vraag: 'Namen of ids van de twee dossiersystemen staan niet in de bronnen.',
-}
-
-const vraagTeamnamen: Ontbrekend = {
-  status: ONTBREKEND,
-  vraag: 'De teamnamen voor en na de dienstwissel staan niet in de bronnen.',
-}
-
 const vraagFactorscores: Ontbrekend = {
   status: ONTBREKEND,
   vraag: 'Factorscores per actor staan niet in de bronnen.',
@@ -87,11 +69,6 @@ const vraagFactorscores: Ontbrekend = {
 const vraagPersoonlijkeGewichten: Ontbrekend = {
   status: ONTBREKEND,
   vraag: 'Persoonlijke gewichten per actor staan niet in de bronnen.',
-}
-
-const vraagTaakmechanismeWereld: Ontbrekend = {
-  status: ONTBREKEND,
-  vraag: 'De wereldomschrijvingen N, D en S noemen niet of de taak bij het vorige team blijft.',
 }
 
 function tijd(klok: string, minutenNaMiddernacht: number): Kloktijd {
@@ -131,6 +108,10 @@ export const eoverdrachtMissie2 = {
       tekst: 'Sophie past de afspraak aan in het ziekenhuisdossier.',
     },
     {
+      tijdstip: tijd('13.38', 818),
+      tekst: 'Karim ververst het scherm handmatig.',
+    },
+    {
       tijdstip: tijd('13.40', 820),
       tekst: 'Karim opent zijn tablet om het huisbezoek voor te bereiden.',
     },
@@ -151,24 +132,23 @@ export const eoverdrachtMissie2 = {
     lateOproep: tijd('13.25', 805),
     wijzigingNaLateOproep: tijd('13.30', 810),
     opnieuwVersturen: tijd('13.35', 815),
+    schermVerversen: tijd('13.38', 818),
     waarneming: tijd('13.40', 820),
     vertrekKarim: tijd('14.00', 840),
     aankomstVertraagd: tijd('14.05', 845),
     aankomstDirect: tijd('13.30', 810),
     wijzigingNaGesprekMinuten: 5,
-    schermVerversen: vraagVerversen,
-    dienstwissel: vraagDienstwissel,
-    taakWaarneming: vraagTaakwaarneming,
+    transferbalieSluit: tijd('16.55', 1015),
+    nieuweWijzigingBinnengekomen: tijd('16.59', 1019),
+    dienstwissel: tijd('17.00', 1020),
+    controleWerkvoorraad: tijd('17.05', 1025),
+    taakWaarneming: tijd('17.05', 1025),
+    controleOnbevestigdeTaken: tijd('17.15', 1035),
   },
   genoemdeTijdenBuitenAc7: [
     {
-      tijdstip: tijd('16.55', 1015),
-      tekst: 'sluiting transferbalie',
-      hoortBijAc7: false,
-    },
-    {
-      tijdstip: tijd('17.00', 1020),
-      tekst: 'dienstwissel wijkzorg',
+      tijdstip: tijd('17.15', 1035),
+      tekst: 'controle op onbevestigde taken',
       hoortBijAc7: false,
     },
   ],
@@ -186,7 +166,7 @@ export const eoverdrachtMissie2 = {
         correctieVertrektNiet: true,
         oudBerichtOverschrijft: false,
         correctieVertraagd: false,
-        taakBlijftBijVorigTeam: vraagTaakmechanismeWereld,
+        taakBlijftBijVorigTeam: false,
       },
     },
     {
@@ -197,7 +177,7 @@ export const eoverdrachtMissie2 = {
         correctieVertrektNiet: false,
         oudBerichtOverschrijft: false,
         correctieVertraagd: true,
-        taakBlijftBijVorigTeam: vraagTaakmechanismeWereld,
+        taakBlijftBijVorigTeam: false,
       },
     },
     {
@@ -208,7 +188,7 @@ export const eoverdrachtMissie2 = {
         correctieVertrektNiet: false,
         oudBerichtOverschrijft: true,
         correctieVertraagd: false,
-        taakBlijftBijVorigTeam: vraagTaakmechanismeWereld,
+        taakBlijftBijVorigTeam: false,
       },
     },
   ],
@@ -359,12 +339,22 @@ export const eoverdrachtMissie2 = {
       { id: 'Controle', dienstwissel: true, nieuwTeam: true, vertraging: true, taakKomtBij: 'Oud team' },
     ],
     toelichting: 'In deze beginstand verdwijnt de fout als één van de drie omstandigheden wegvalt. Geen van de drie is daarmee afzonderlijk als voldoende oorzaak aangetoond. Houd de overige gebeurtenissen gelijk. Verandert ook de bezetting, dan markeert de motor de vergelijking als onbeslist. Een effect buiten het model blijft onbeoordeelbaar.',
-    dienstwissel: vraagDienstwissel,
-    taakWaarneming: vraagTaakwaarneming,
+    transferbalieSluit: tijd('16.55', 1015),
+    nieuweWijzigingBinnengekomen: tijd('16.59', 1019),
+    dienstwissel: tijd('17.00', 1020),
+    controleWerkvoorraad: tijd('17.05', 1025),
+    taakWaarneming: tijd('17.05', 1025),
+    controleOnbevestigdeTaken: tijd('17.15', 1035),
+    aankomstDirect: tijd('16.59', 1019),
+    aankomstVertraagdVolgorde: 'op of na de dienstwissel, nadat de cliënt van wijkteam is gewisseld',
+    gebruiktFouttoestand: true,
   },
   betrokkenen: {
     zelfstandigReagerend: ['Sophie', 'Karim', 'Noor', 'Aïsha'] as const,
-    dossiersystemen: vraagDossiersystemen,
+    dossiersystemen: {
+      ziekenhuisdossier: 'Mediora',
+      wijkzorgdossier: 'Carevia',
+    },
     aantalDossiersystemen: 2,
     clienten: 1,
     rollen: [
@@ -377,14 +367,61 @@ export const eoverdrachtMissie2 = {
     ],
     fictief: true,
   },
-  roosters: {
-    teamVoorWissel: vraagTeamnamen,
-    teamNaWissel: vraagTeamnamen,
+  organisaties: {
+    ziekenhuis: 'Stadshospitaal Middenwaard',
+    vvt: 'Stichting Zorg aan de Waard',
   },
+  teams: {
+    verzendend: 'Transferteam Middenwaard',
+    ontvangend: 'Wijkteam Noord',
+    alternatief: 'Wijkteam Zuid',
+  },
+  diensten: {
+    overdag: 'Dagdienst',
+    avond: 'Avonddienst',
+  },
+  roosters: [
+    {
+      id: 'wijkteams',
+      teamVoorWissel: 'Wijkteam Noord',
+      teamNaWissel: 'Wijkteam Zuid',
+    },
+  ],
   bestemming: {
-    verzender: vraagDossiersystemen,
-    ontvanger: vraagDossiersystemen,
-    scherm: vraagDossiersystemen,
+    verzender: 'Mediora',
+    ontvanger: 'Carevia',
+    scherm: 'Carevia',
+  },
+  overdracht: {
+    normaal: {
+      taakBlijftBijVorigTeam: false,
+      omschrijving: 'Normale overdracht: de taak volgt het verantwoordelijke team.',
+    },
+    fout: {
+      taakBlijftBijVorigTeam: true,
+      omschrijving: 'Foutscenario: de taak blijft gekoppeld aan het vorige team.',
+    },
+  },
+  gedragsregels: {
+    controleWerkvoorraadApartVanWaarneming: {
+      controleWerkvoorraad: tijd('17.05', 1025),
+      daadwerkelijkeWaarnemingApart: true,
+      tekst: 'Controle werkvoorraad en daadwerkelijke waarneming van de taak zijn aparte gebeurtenissen: als de taak verkeerd is toegewezen ziet de avonddienst haar om 17.05 mogelijk niet.',
+    },
+    controleOnbevestigdeTaken: {
+      tijdstip: tijd('17.15', 1035),
+      tekst: 'Controle op onbevestigde taken om 17.15.',
+    },
+    handmatigeHerverdeling: {
+      tekst: 'Een bevoegde medewerker kan de taak overdragen.',
+    },
+    structureleOplossing: {
+      tekst: 'Correcte automatische herroutering na succesvolle beproeving.',
+    },
+    bevestigingOntvangendePartij: {
+      vereist: true,
+      tekst: 'Een taak geldt pas als overgenomen wanneer de ontvangende partij de verantwoordelijkheid daadwerkelijk heeft bevestigd.',
+    },
   },
   gewichten: {
     basis: [
@@ -416,14 +453,65 @@ export const eoverdrachtMissie2 = {
       tekst: 'tot vrijdag in week 3 blijft een plek in week zes vrij, daarna is er pas ruimte in week tien.',
     },
   },
+  bronnen: {
+    'tijdstippen.gesprekOntslag': BRON_LINEAR,
+    'tijdstippen.vroegeOproep': BRON_LINEAR,
+    'tijdstippen.wijzigingNaVroegeOproep': BRON_LINEAR,
+    'tijdstippen.eersteVerzending': BRON_LINEAR,
+    'tijdstippen.lateOproep': BRON_LINEAR,
+    'tijdstippen.wijzigingNaLateOproep': BRON_LINEAR,
+    'tijdstippen.opnieuwVersturen': BRON_LINEAR,
+    'tijdstippen.schermVerversen': BRON_BESLUIT_EIGENAAR,
+    'tijdstippen.waarneming': BRON_LINEAR,
+    'tijdstippen.vertrekKarim': BRON_LINEAR,
+    'tijdstippen.aankomstVertraagd': BRON_LINEAR,
+    'tijdstippen.aankomstDirect': BRON_LINEAR,
+    'tijdstippen.wijzigingNaGesprekMinuten': BRON_LINEAR,
+    'tijdstippen.transferbalieSluit': BRON_LINEAR,
+    'tijdstippen.nieuweWijzigingBinnengekomen': BRON_LINEAR,
+    'tijdstippen.dienstwissel': BRON_LINEAR,
+    'tijdstippen.controleWerkvoorraad': BRON_BESLUIT_EIGENAAR,
+    'tijdstippen.taakWaarneming': BRON_BESLUIT_EIGENAAR,
+    'tijdstippen.controleOnbevestigdeTaken': BRON_BESLUIT_EIGENAAR,
+    'tijdlijn.schermVerversen': BRON_BESLUIT_EIGENAAR,
+    'organisaties.ziekenhuis': BRON_BESLUIT_EIGENAAR,
+    'organisaties.vvt': BRON_BESLUIT_EIGENAAR,
+    'betrokkenen.dossiersystemen.ziekenhuisdossier': BRON_BESLUIT_EIGENAAR,
+    'betrokkenen.dossiersystemen.wijkzorgdossier': BRON_BESLUIT_EIGENAAR,
+    'teams.verzendend': BRON_BESLUIT_EIGENAAR,
+    'teams.ontvangend': BRON_BESLUIT_EIGENAAR,
+    'teams.alternatief': BRON_BESLUIT_EIGENAAR,
+    'diensten.overdag': BRON_BESLUIT_EIGENAAR,
+    'diensten.avond': BRON_BESLUIT_EIGENAAR,
+    'roosters.wijkteams.teamVoorWissel': BRON_BESLUIT_EIGENAAR,
+    'roosters.wijkteams.teamNaWissel': BRON_BESLUIT_EIGENAAR,
+    'bestemming.verzender': BRON_BESLUIT_EIGENAAR,
+    'bestemming.ontvanger': BRON_BESLUIT_EIGENAAR,
+    'bestemming.scherm': BRON_BESLUIT_EIGENAAR,
+    'overdracht.normaal': BRON_BESLUIT_EIGENAAR,
+    'overdracht.fout': BRON_LINEAR,
+    'werelden.taakBlijftBijVorigTeam': BRON_BESLUIT_EIGENAAR,
+    'ac7.rijen': BRON_LINEAR,
+    'ac7.aankomstVertraagdVolgorde': BRON_LINEAR,
+    'gedragsregels.controleWerkvoorraadApartVanWaarneming': BRON_BESLUIT_EIGENAAR,
+    'gedragsregels.controleOnbevestigdeTaken': BRON_BESLUIT_EIGENAAR,
+    'gedragsregels.handmatigeHerverdeling': BRON_BESLUIT_EIGENAAR,
+    'gedragsregels.structureleOplossing': BRON_BESLUIT_EIGENAAR,
+    'gedragsregels.bevestigingOntvangendePartij': BRON_BESLUIT_EIGENAAR,
+    'gewichten.basis': BRON_LINEAR,
+    'gewichten.factorscoresPerActor': BRON_LINEAR,
+    'gewichten.persoonlijkeGewichtenPerActor': BRON_LINEAR,
+    inhoud: BRON_LINEAR,
+    logkaarten: BRON_LINEAR,
+    schermkaarten: BRON_LINEAR,
+    uitkomstentabel: BRON_LINEAR,
+    voorspelcasussen: BRON_LINEAR,
+    werelden: BRON_LINEAR,
+    planning: BRON_LINEAR,
+    betrokkenen: BRON_LINEAR,
+  } as const satisfies Record<string, Bronvermelding>,
   open: {
-    schermVerversen: vraagVerversen,
-    dienstwissel: vraagDienstwissel,
-    taakWaarneming: vraagTaakwaarneming,
-    dossiersystemen: vraagDossiersystemen,
-    teamnamen: vraagTeamnamen,
     factorscoresPerActor: vraagFactorscores,
     persoonlijkeGewichtenPerActor: vraagPersoonlijkeGewichten,
-    taakBlijftBijVorigTeamInWerelden: vraagTaakmechanismeWereld,
   },
 } as const

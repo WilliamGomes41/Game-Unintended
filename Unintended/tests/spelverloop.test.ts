@@ -25,9 +25,11 @@ import {
 } from '../src/simulation/planner'
 import {
   OPEN_PUNT_AFSPRAKEN_EN_TOEZICHT,
+  OPEN_PUNT_GEDRAGSREGELS_MISSIE2,
   OPEN_PUNT_TRAGE_PLANNER,
   OPEN_PUNT_VOORUITBLIK_AFHANKELIJKHEID_ELDERS,
   beoordeelVoorstel,
+  berekenAc7VoorToestand,
   huidigeTijd,
   kiesProef,
   maakSpelverloop,
@@ -181,8 +183,10 @@ function synthetischeMotorAanvulling(): MotorAanvulling {
 }
 
 function motorScenarioVanBron(): Missie2Scenario {
-  return naarMotorScenario(eoverdrachtMissie2, synthetischeMotorAanvulling())
+  return naarMotorScenario(eoverdrachtMissie2)
 }
+
+const ROOSTER_ID = 'wijkteams'
 
 function plannerInvoer(aanpassing: Partial<PlannerInvoer> = {}): PlannerInvoer {
   return {
@@ -321,7 +325,7 @@ test('Spelverloop AC1 koppelt motor, planner en beslismodel', () => {
     wereldId: 'N',
     gesprekId: 'laat-13.25',
     actie: 'geen' as const,
-    roosterId: 'SYNTH-rooster',
+    roosterId: ROOSTER_ID,
   }
   const viaMotor = voerProefUit(motorScenario, proefInvoer)
   const naProef = kiesProef(start, proefInvoer)
@@ -515,32 +519,31 @@ test('Spelverloop AC4 ontbrekende factorscore is niet neutraal', () => {
 })
 
 test('Spelverloop AC5 reproduceert de 18 cellen en de AC7-waarden', () => {
-  expect(isOntbrekend(eoverdrachtMissie2.tijdstippen.schermVerversen)).toBe(true)
-  expect(isOntbrekend(eoverdrachtMissie2.tijdstippen.dienstwissel)).toBe(true)
-  expect(isOntbrekend(eoverdrachtMissie2.tijdstippen.taakWaarneming)).toBe(true)
-  expect(isOntbrekend(eoverdrachtMissie2.roosters.teamVoorWissel)).toBe(true)
-  expect(isOntbrekend(eoverdrachtMissie2.bestemming.verzender)).toBe(true)
+  expect(eoverdrachtMissie2.tijdstippen.schermVerversen.klok).toBe('13.38')
+  expect(eoverdrachtMissie2.tijdstippen.dienstwissel.klok).toBe('17.00')
+  expect(eoverdrachtMissie2.tijdstippen.taakWaarneming.klok).toBe('17.05')
+  expect(eoverdrachtMissie2.roosters[0]?.teamVoorWissel).toBe('Wijkteam Noord')
+  expect(eoverdrachtMissie2.bestemming.verzender).toBe('Mediora')
+  expect(eoverdrachtMissie2.bestemming.ontvanger).toBe('Carevia')
 
-  const aanvulling = synthetischeMotorAanvulling()
   const doorloop = speelMissie2Door(
     eoverdrachtMissie2,
-    aanvulling,
-    'SYNTH-rooster',
+    {},
+    ROOSTER_ID,
     SYNTHETISCHE_TIJD,
   )
   expect(doorloop.cellen).toHaveLength(18)
-  expect(doorloop.openVelden).toEqual(expect.arrayContaining([
-    'schermVerversen',
-    'dienstwissel',
-    'taakWaarneming',
-    'teamnamen',
-    'dossiersystemen',
+  expect(doorloop.openVelden).toEqual([
     'factorscoresPerActor',
     'persoonlijkeGewichtenPerActor',
-  ]))
+  ])
 
-  const motorScenario = naarMotorScenario(eoverdrachtMissie2, aanvulling)
-  const motorCellen = berekenUitkomstcellen(motorScenario, 'SYNTH-rooster', SYNTHETISCHE_TIJD)
+  const motorScenario = naarMotorScenario(eoverdrachtMissie2)
+  expect(motorScenario.bestemming.verzender).toBe('Mediora')
+  expect(motorScenario.bestemming.ontvanger).toBe('Carevia')
+  expect(motorScenario.roosters[0]?.teamVoorWissel).toBe('Wijkteam Noord')
+  expect(motorScenario.roosters[0]?.teamNaWissel).toBe('Wijkteam Zuid')
+  const motorCellen = berekenUitkomstcellen(motorScenario, ROOSTER_ID, SYNTHETISCHE_TIJD)
   expect(motorCellen).toHaveLength(18)
 
   let gezien = 0
@@ -557,7 +560,7 @@ test('Spelverloop AC5 reproduceert de 18 cellen en de AC7-waarden', () => {
         wereldId,
         gesprekId: rij.gesprekId,
         actie: rij.actie,
-        roosterId: 'SYNTH-rooster',
+        roosterId: ROOSTER_ID,
       })
       expect(proef.uitkomst.uit.map(item => ({
         klok: klokVanMinuten(item.tijdstip),
@@ -569,34 +572,58 @@ test('Spelverloop AC5 reproduceert de 18 cellen en de AC7-waarden', () => {
       }))).toEqual(LOGKAARTEN[verwacht.in])
       expect(cel?.uit).toEqual(LOGKAARTEN[verwacht.uit].map(item => item.inhoud))
       expect(cel?.in).toEqual(LOGKAARTEN[verwacht.in].map(item => item.inhoud))
-
-      if (wereldId === 'S' && rij.gesprekId === 'laat-13.25' && rij.actie === 'verversen') {
-        expect(SCHERMKAARTEN[verwacht.scherm]).toBe('Eva komt vanavond.')
-        expect(cel?.scherm.soort).toBe('open')
-        continue
-      }
       expect(cel?.scherm).toEqual({ soort: 'berekend', inhoud: SCHERMKAARTEN[verwacht.scherm] })
     }
   }
   expect(gezien).toBe(18)
 
-  expect(doorloop.ac7.soort).toBe('open')
-  if (doorloop.ac7.soort === 'open') {
-    expect(doorloop.ac7.rijen).toEqual(AC7_BRON)
-    expect(doorloop.ac7.ontbrekendeWaarden).toEqual(expect.arrayContaining([
-      'dienstwissel',
-      'taakWaarneming',
-      'teamnamen',
-    ]))
-    expect(doorloop.ac7.rijen[0]?.taakKomtBij).toBe('Oud team')
-    expect(doorloop.ac7.rijen[4]?.taakKomtBij).toBe('Oud team')
-    expect(doorloop.ac7.rijen.slice(1, 4).map(rij => rij.taakKomtBij)).toEqual([
+  const sVerversen = doorloop.cellen.find(item =>
+    item.wereldId === 'S' && item.gesprekId === 'laat-13.25' && item.actie === 'verversen')
+  expect(sVerversen?.uit).toEqual(LOGKAARTEN['2'].map(item => item.inhoud))
+  expect(sVerversen?.in).toEqual(LOGKAARTEN['2'].map(item => item.inhoud))
+  expect(sVerversen?.scherm).toEqual({ soort: 'berekend', inhoud: 'Eva komt vanavond.' })
+
+  expect(doorloop.ac7.soort).toBe('berekend')
+  if (doorloop.ac7.soort === 'berekend') {
+    expect(doorloop.ac7.rijen.map(rij => ({
+      id: rij.id,
+      dienstwissel: rij.dienstwissel,
+      nieuwTeam: rij.nieuwTeam,
+      vertraging: rij.vertraging,
+      taakKomtBij: rij.taakKomtBij,
+    }))).toEqual(AC7_BRON)
+    expect(doorloop.ac7.rijen.map(rij => rij.berekendTaakKomtBij)).toEqual([
+      'Oud team',
       'Juiste team',
       'Juiste team',
       'Juiste team',
+      'Oud team',
     ])
+    expect(doorloop.ac7.rijen[0]?.berekendTeam).toBe('Wijkteam Noord')
+    expect(doorloop.ac7.rijen[4]?.berekendTeam).toBe('Wijkteam Noord')
+    expect(doorloop.ac7.rijen[0]?.berekendTaakKomtBij).toBe('Oud team')
+    expect(doorloop.ac7.rijen.find(rij => rij.id === 'Proef C')?.berekendTaakKomtBij).toBe('Juiste team')
   }
   expect(eoverdrachtMissie2.ac7.rijen.find(rij => rij.id === 'Proef C')?.vertraging).toBe(false)
+
+  const openKopie = {
+    ...eoverdrachtMissie2,
+    tijdstippen: {
+      ...eoverdrachtMissie2.tijdstippen,
+      dienstwissel: { status: 'ontbreekt', vraag: 'synthetisch ontbrekende dienstwissel' },
+    },
+    ac7: {
+      ...eoverdrachtMissie2.ac7,
+      dienstwissel: { status: 'ontbreekt', vraag: 'synthetisch ontbrekende dienstwissel' },
+    },
+  }
+  const openDoorloop = speelMissie2Door(
+    openKopie,
+    { dienstwissel: 1020 },
+    ROOSTER_ID,
+    SYNTHETISCHE_TIJD,
+  )
+  expect(openDoorloop.ac7.soort).toBe('open')
 
   const hernoemd = {
     ...eoverdrachtMissie2,
@@ -605,14 +632,15 @@ test('Spelverloop AC5 reproduceert de 18 cellen en de AC7-waarden', () => {
   }
   const hernoemdeDoorloop = speelMissie2Door(
     hernoemd,
-    aanvulling,
-    'SYNTH-rooster',
+    {},
+    ROOSTER_ID,
     SYNTHETISCHE_TIJD,
   )
   const hernoemdeCel = hernoemdeDoorloop.cellen.find(item =>
     item.wereldId === 'cached' && item.gesprekId === 'laat-13.25' && item.actie === 'verversen')
-  expect(hernoemdeCel?.scherm.soort).toBe('open')
+  expect(hernoemdeCel?.scherm).toEqual({ soort: 'berekend', inhoud: 'Eva komt vanavond.' })
 
+  const aanvulling = synthetischeMotorAanvulling()
   const gemengd = {
     ...eoverdrachtMissie2,
     tijdstippen: {
@@ -643,6 +671,139 @@ test('Spelverloop AC5 reproduceert de 18 cellen en de AC7-waarden', () => {
   expect(gemengdeProef.uitkomst.uit).toHaveLength(3)
 })
 
+test('Spelverloop AC2 berekent de vijf AC7-taakuitkomsten uit de scenariodata', () => {
+  const bronKopie = JSON.parse(JSON.stringify(eoverdrachtMissie2)) as typeof eoverdrachtMissie2
+  const doorloop = speelMissie2Door(eoverdrachtMissie2, {}, ROOSTER_ID, SYNTHETISCHE_TIJD)
+  expect(doorloop.ac7.soort).toBe('berekend')
+  if (doorloop.ac7.soort !== 'berekend') throw new Error('AC7 bleef open')
+  expect(doorloop.ac7.rijen.find(rij => rij.id === 'Start')?.berekendTeam).toBe('Wijkteam Noord')
+  expect(doorloop.ac7.rijen.find(rij => rij.id === 'Start')?.berekendTaakKomtBij).toBe('Oud team')
+  expect(doorloop.ac7.rijen.find(rij => rij.id === 'Controle')?.berekendTeam).toBe('Wijkteam Noord')
+  expect(doorloop.ac7.rijen.find(rij => rij.id === 'Proef A')?.berekendTaakKomtBij).toBe('Juiste team')
+  expect(doorloop.ac7.rijen.find(rij => rij.id === 'Proef B')?.berekendTaakKomtBij).toBe('Juiste team')
+  expect(doorloop.ac7.rijen.find(rij => rij.id === 'Proef C')?.berekendTaakKomtBij).toBe('Juiste team')
+  expect(doorloop.ac7.rijen.find(rij => rij.id === 'Proef A')?.berekendTeam).toBe('Wijkteam Noord')
+  expect(doorloop.ac7.rijen.find(rij => rij.id === 'Proef B')?.berekendTeam).toBe('Wijkteam Noord')
+  expect(doorloop.ac7.rijen.find(rij => rij.id === 'Proef C')?.berekendTeam).toBe('Wijkteam Zuid')
+
+  const zonderBronUitkomst = {
+    ...eoverdrachtMissie2,
+    ac7: {
+      ...eoverdrachtMissie2.ac7,
+      rijen: eoverdrachtMissie2.ac7.rijen.map(rij => ({
+        ...rij,
+        taakKomtBij: rij.taakKomtBij === 'Oud team' ? 'Juiste team' : 'Oud team',
+      })),
+    },
+  }
+  const herberekend = speelMissie2Door(zonderBronUitkomst, {}, ROOSTER_ID, SYNTHETISCHE_TIJD)
+  expect(herberekend.ac7.soort).toBe('berekend')
+  if (herberekend.ac7.soort === 'berekend') {
+    expect(herberekend.ac7.rijen.find(rij => rij.id === 'Start')?.berekendTaakKomtBij).toBe('Oud team')
+  }
+
+  const zonderVertragingProefC = {
+    ...eoverdrachtMissie2,
+    ac7: {
+      ...eoverdrachtMissie2.ac7,
+      rijen: eoverdrachtMissie2.ac7.rijen.map(rij =>
+        rij.id === 'Proef C' ? { ...rij, vertraging: true } : rij),
+    },
+  }
+  const proefCvertraagd = speelMissie2Door(zonderVertragingProefC, {}, ROOSTER_ID, SYNTHETISCHE_TIJD)
+  expect(proefCvertraagd.ac7.soort).toBe('berekend')
+  if (proefCvertraagd.ac7.soort === 'berekend') {
+    expect(proefCvertraagd.ac7.rijen.find(rij => rij.id === 'Proef C')?.berekendTaakKomtBij).toBe('Oud team')
+    expect(proefCvertraagd.ac7.rijen.find(rij => rij.id === 'Proef C')?.berekendTeam).toBe('Wijkteam Noord')
+  }
+
+  const verwisseldRooster = {
+    ...eoverdrachtMissie2,
+    roosters: [{
+      id: 'wijkteams',
+      teamVoorWissel: 'Wijkteam Zuid',
+      teamNaWissel: 'Wijkteam Noord',
+    }],
+  }
+  const verwisseld = speelMissie2Door(verwisseldRooster, {}, ROOSTER_ID, SYNTHETISCHE_TIJD)
+  expect(verwisseld.ac7.soort).toBe('berekend')
+  if (verwisseld.ac7.soort === 'berekend') {
+    expect(verwisseld.ac7.rijen.find(rij => rij.id === 'Start')?.berekendTeam).toBe('Wijkteam Zuid')
+  }
+
+  expect(eoverdrachtMissie2).toEqual(bronKopie)
+})
+
+test('Spelverloop AC3 houdt het foutmechanisme als instelbare wereldtoestand', () => {
+  const productie = readFileSync(new URL('../src/simulation/spelverloop.ts', import.meta.url), 'utf8')
+  expect(productie).not.toMatch(/taakBlijftBijVorigTeam:\s*true/)
+
+  for (const wereld of eoverdrachtMissie2.werelden) {
+    expect(wereld.mechanismen.taakBlijftBijVorigTeam).toBe(false)
+    const normaal = berekenAc7VoorToestand(
+      eoverdrachtMissie2,
+      wereld.mechanismen.taakBlijftBijVorigTeam,
+      ROOSTER_ID,
+      SYNTHETISCHE_TIJD,
+    )
+    expect(normaal.soort).toBe('berekend')
+    if (normaal.soort === 'berekend') {
+      expect(normaal.rijen.find(rij => rij.id === 'Start')?.berekendTaakKomtBij).toBe('Juiste team')
+      expect(normaal.rijen.find(rij => rij.id === 'Start')?.berekendTeam).toBe('Wijkteam Zuid')
+    }
+  }
+
+  const fout = berekenAc7VoorToestand(eoverdrachtMissie2, true, ROOSTER_ID, SYNTHETISCHE_TIJD)
+  expect(fout.soort).toBe('berekend')
+  if (fout.soort === 'berekend') {
+    expect(fout.rijen.find(rij => rij.id === 'Start')?.berekendTaakKomtBij).toBe('Oud team')
+    expect(fout.rijen.find(rij => rij.id === 'Start')?.berekendTeam).toBe('Wijkteam Noord')
+  }
+
+  const uitgeschakeld = {
+    ...eoverdrachtMissie2,
+    overdracht: {
+      ...eoverdrachtMissie2.overdracht,
+      fout: {
+        ...eoverdrachtMissie2.overdracht.fout,
+        taakBlijftBijVorigTeam: false,
+      },
+    },
+  }
+  const hersteld = speelMissie2Door(uitgeschakeld, {}, ROOSTER_ID, SYNTHETISCHE_TIJD)
+  expect(hersteld.ac7.soort).toBe('berekend')
+  if (hersteld.ac7.soort === 'berekend') {
+    expect(hersteld.ac7.rijen.find(rij => rij.id === 'Start')?.berekendTaakKomtBij).toBe('Juiste team')
+  }
+
+  const eerste = speelMissie2Door(eoverdrachtMissie2, {}, ROOSTER_ID, SYNTHETISCHE_TIJD)
+  const tweede = speelMissie2Door(eoverdrachtMissie2, {}, ROOSTER_ID, SYNTHETISCHE_TIJD)
+  expect(tweede.ac7).toEqual(eerste.ac7)
+  expect(eoverdrachtMissie2.overdracht.fout.taakBlijftBijVorigTeam).toBe(true)
+  expect(eoverdrachtMissie2.werelden.every(wereld => wereld.mechanismen.taakBlijftBijVorigTeam === false))
+    .toBe(true)
+})
+
+test('Spelverloop AC4 gebruikt scenariodata zonder SYNTH-plaatshouders', () => {
+  const motorScenario = naarMotorScenario(eoverdrachtMissie2)
+  expect(motorScenario.bestemming).toEqual({
+    verzender: 'Mediora',
+    ontvanger: 'Carevia',
+    scherm: 'Carevia',
+  })
+  expect(motorScenario.roosters).toEqual([{
+    id: 'wijkteams',
+    teamVoorWissel: 'Wijkteam Noord',
+    teamNaWissel: 'Wijkteam Zuid',
+  }])
+  const doorloop = speelMissie2Door(eoverdrachtMissie2, {}, ROOSTER_ID, SYNTHETISCHE_TIJD)
+  expect(JSON.stringify(doorloop)).not.toMatch(/SYNTH-|open-dossiersysteem|open-team/)
+  expect(eoverdrachtMissie2.diensten.avond).toBe('Avonddienst')
+  expect(eoverdrachtMissie2.roosters[0]?.teamVoorWissel).not.toBe('Avonddienst')
+  expect(eoverdrachtMissie2.gedragsregels.bevestigingOntvangendePartij.vereist).toBe(true)
+  expect(openPunten().some(punt => punt.tekst === OPEN_PUNT_GEDRAGSREGELS_MISSIE2)).toBe(true)
+})
+
 test('Spelverloop AC6 controle en harde regels', () => {
   const productie = readFileSync(new URL('../src/simulation/spelverloop.ts', import.meta.url), 'utf8')
   const testbron = readFileSync(new URL('./spelverloop.test.ts', import.meta.url), 'utf8')
@@ -665,7 +826,7 @@ test('Spelverloop AC6 controle en harde regels', () => {
     wereldId: 'D',
     gesprekId: 'laat-13.25',
     actie: 'geen',
-    roosterId: 'SYNTH-rooster',
+    roosterId: ROOSTER_ID,
   })
   const tweede = kiesProef(start, {
     id: 'AC6',
@@ -673,7 +834,7 @@ test('Spelverloop AC6 controle en harde regels', () => {
     wereldId: 'D',
     gesprekId: 'laat-13.25',
     actie: 'geen',
-    roosterId: 'SYNTH-rooster',
+    roosterId: ROOSTER_ID,
   })
   expect(tweede.proef).toEqual(eerste.proef)
 
@@ -681,6 +842,9 @@ test('Spelverloop AC6 controle en harde regels', () => {
   expect(punten).toContain(OPEN_PUNT_VOORUITBLIK_AFHANKELIJKHEID_ELDERS)
   expect(punten).toContain(OPEN_PUNT_TRAGE_PLANNER)
   expect(punten).toContain(OPEN_PUNT_AFSPRAKEN_EN_TOEZICHT)
+  expect(punten).toContain(OPEN_PUNT_GEDRAGSREGELS_MISSIE2)
+  expect(testbron).not.toMatch(/test\('[^']*wachtend/)
+  expect(testbron).not.toMatch(/test\.todo|test\.skip/)
   expect(isOntbrekend(eoverdrachtMissie2.gewichten.factorscoresPerActor)).toBe(true)
   expect(ontbrekendeScoreTeltAlsInstemming(eoverdrachtMissie2.gewichten.factorscoresPerActor)).toBe(false)
 })
