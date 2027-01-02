@@ -597,6 +597,50 @@ test('Spelverloop AC5 reproduceert de 18 cellen en de AC7-waarden', () => {
     ])
   }
   expect(eoverdrachtMissie2.ac7.rijen.find(rij => rij.id === 'Proef C')?.vertraging).toBe(false)
+
+  const hernoemd = {
+    ...eoverdrachtMissie2,
+    werelden: eoverdrachtMissie2.werelden.map(wereld =>
+      wereld.id === 'S' ? { ...wereld, id: 'cached' } : wereld),
+  }
+  const hernoemdeDoorloop = speelMissie2Door(
+    hernoemd,
+    aanvulling,
+    'SYNTH-rooster',
+    SYNTHETISCHE_TIJD,
+  )
+  const hernoemdeCel = hernoemdeDoorloop.cellen.find(item =>
+    item.wereldId === 'cached' && item.gesprekId === 'laat-13.25' && item.actie === 'verversen')
+  expect(hernoemdeCel?.scherm.soort).toBe('open')
+
+  const gemengd = {
+    ...eoverdrachtMissie2,
+    tijdstippen: {
+      ...eoverdrachtMissie2.tijdstippen,
+      eersteVerzending: eoverdrachtMissie2.tijdstippen.eersteVerzending.minutenNaMiddernacht,
+      schermVerversen: 820,
+      dienstwissel: 900,
+      taakWaarneming: 910,
+    },
+    // 820, 900 en 910 zijn synthetische proefwaarden voor een half omgezette bron, geen bronwaarden.
+    roosters: [{
+      id: 'SYNTH-rooster',
+      teamVoorWissel: 'SYNTH-team-voor',
+      teamNaWissel: 'SYNTH-team-na',
+    }],
+  }
+  const gemengdScenario = naarMotorScenario(gemengd, aanvulling)
+  expect(gemengdScenario.tijdstippen.opnieuwVersturen).toBe(815)
+  expect(gemengdScenario.gesprekken.find(item => item.id === 'laat-13.25')?.tijdstip).toBe(805)
+  const gemengdeProef = voerProefUit(gemengdScenario, {
+    id: 'gemengd-d-opnieuw',
+    tijdstip: SYNTHETISCHE_TIJD,
+    wereldId: 'D',
+    gesprekId: 'laat-13.25',
+    actie: 'opnieuw',
+    roosterId: 'SYNTH-rooster',
+  })
+  expect(gemengdeProef.uitkomst.uit).toHaveLength(3)
 })
 
 test('Spelverloop AC6 controle en harde regels', () => {

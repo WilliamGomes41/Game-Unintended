@@ -467,17 +467,19 @@ function openVeldenVanBron(bron: Record<string, unknown>): string[] {
   return open
 }
 
-function gesprekIdVanBeltijd(bron: Record<string, unknown>, minuten: number): string | null {
-  if (!Array.isArray(bron.gesprekken)) return null
-  for (const gesprek of bron.gesprekken) {
-    if (!isObject(gesprek) || typeof gesprek.id !== 'string') continue
-    if (minutenVan(gesprek.tijdstip) === minuten) return gesprek.id
-  }
-  return null
-}
-
-function schermHangtAfVanVerversen(wereldId: string, gesprekId: string, actie: ExtraActie): boolean {
-  return wereldId === 'S' && gesprekId === 'laat-13.25' && actie === 'verversen'
+function schermHangtAfVanVerversen(
+  motorScenario: Missie2Scenario,
+  wereldId: string,
+  gesprekId: string,
+  actie: ExtraActie,
+): boolean {
+  if (actie !== 'verversen') return false
+  const wereld = motorScenario.werelden.find(item => item.id === wereldId)
+  if (!wereld?.mechanismen.oudBerichtOverschrijft) return false
+  const gesprek = motorScenario.gesprekken.find(item => item.id === gesprekId)
+  if (!gesprek) return false
+  const wijziging = gesprek.tijdstip + motorScenario.tijdstippen.wijzigingNaGesprek
+  return wijziging > motorScenario.tijdstippen.eersteVerzending
 }
 
 function eisMotorScenario(
@@ -613,14 +615,68 @@ function alsBronObject(bron: unknown): Record<string, unknown> {
   return bron
 }
 
+function isEindigGetal(waarde: unknown): waarde is number {
+  return typeof waarde === 'number' && Number.isFinite(waarde)
+}
+
 function isCompleetMotorScenario(bron: Record<string, unknown>): bron is Record<string, unknown> & Missie2Scenario {
   const tijden = bron.tijdstippen
-  return isObject(tijden)
-    && typeof tijden.eersteVerzending === 'number'
-    && typeof tijden.schermVerversen === 'number'
-    && typeof tijden.dienstwissel === 'number'
-    && typeof tijden.taakWaarneming === 'number'
-    && Array.isArray(bron.roosters)
+  if (!isObject(tijden)) return false
+  const tijdvelden = [
+    'eersteVerzending',
+    'wijzigingNaGesprek',
+    'opnieuwVersturen',
+    'schermVerversen',
+    'waarneming',
+    'aankomstDirect',
+    'aankomstVertraagd',
+    'dienstwissel',
+    'taakWaarneming',
+  ] as const
+  if (!tijdvelden.every(veld => isEindigGetal(tijden[veld]))) return false
+  if (typeof bron.versie !== 'string') return false
+  if (!isObject(bron.inhoud)) return false
+  if (typeof bron.inhoud.voorWijziging !== 'string' || typeof bron.inhoud.naWijziging !== 'string') {
+    return false
+  }
+  if (!isObject(bron.bestemming)) return false
+  if (
+    typeof bron.bestemming.verzender !== 'string'
+    || typeof bron.bestemming.ontvanger !== 'string'
+    || typeof bron.bestemming.scherm !== 'string'
+  ) {
+    return false
+  }
+  if (!Array.isArray(bron.gesprekken) || bron.gesprekken.length === 0) return false
+  if (!bron.gesprekken.every(gesprek =>
+    isObject(gesprek) && typeof gesprek.id === 'string' && isEindigGetal(gesprek.tijdstip),
+  )) {
+    return false
+  }
+  if (!Array.isArray(bron.acties) || bron.acties.length === 0) return false
+  if (!bron.acties.every(actie => actie === 'geen' || actie === 'opnieuw' || actie === 'verversen')) {
+    return false
+  }
+  if (!Array.isArray(bron.roosters) || bron.roosters.length === 0) return false
+  if (!bron.roosters.every(rooster =>
+    isObject(rooster)
+    && typeof rooster.id === 'string'
+    && typeof rooster.teamVoorWissel === 'string'
+    && typeof rooster.teamNaWissel === 'string',
+  )) {
+    return false
+  }
+  if (!Array.isArray(bron.werelden) || bron.werelden.length === 0) return false
+  return bron.werelden.every(wereld => {
+    if (!isObject(wereld) || typeof wereld.id !== 'string' || !isObject(wereld.mechanismen)) {
+      return false
+    }
+    const mechanismen = wereld.mechanismen
+    return typeof mechanismen.correctieVertrektNiet === 'boolean'
+      && typeof mechanismen.oudBerichtOverschrijft === 'boolean'
+      && typeof mechanismen.taakBlijftBijVorigTeam === 'boolean'
+      && typeof mechanismen.correctieVertraagd === 'boolean'
+  })
 }
 
 export function naarMotorScenario(
@@ -649,12 +705,8 @@ export function speelMissie2Door(
     : 'Het tijdstip waarop Karim ververst in de oorspronkelijke casus staat niet in de bronnen.'
 
   const cellen: DoorgespeeldeCel[] = motorCellen.map(cel => {
-    const gesprek = motorScenario.gesprekken.find(item => item.id === cel.gesprekId)
-    const bronGesprekId = gesprek
-      ? (gesprekIdVanBeltijd(object, gesprek.tijdstip) ?? cel.gesprekId)
-      : cel.gesprekId
     const schermOpen = openVelden.includes('schermVerversen')
-      && schermHangtAfVanVerversen(cel.wereldId, bronGesprekId, cel.actie)
+      && schermHangtAfVanVerversen(motorScenario, cel.wereldId, cel.gesprekId, cel.actie)
     return {
       wereldId: cel.wereldId,
       gesprekId: cel.gesprekId,
